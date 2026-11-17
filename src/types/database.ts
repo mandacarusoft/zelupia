@@ -7,14 +7,14 @@ export type Database = {
           Tables: {
             "calendar_entries": {
                   Row: {
-                    "buffer_minutes_snapshot": number | null,"created_at": string,"customer_id": string | null,"duration_minutes_snapshot": number | null,"ends_at": string,"establishment_id": string,"id": string,"idempotency_key": string | null,"kind": string,"price_cents_snapshot": number | null,"professional_id": string,"service_id": string | null,"service_name_snapshot": string | null,"starts_at": string,"status": string
+                    "buffer_minutes_snapshot": number | null,"cancellation_reason": string | null,"created_at": string,"customer_id": string | null,"duration_minutes_snapshot": number | null,"ends_at": string,"establishment_id": string,"id": string,"idempotency_key": string | null,"kind": string,"price_cents_snapshot": number | null,"professional_id": string,"service_id": string | null,"service_name_snapshot": string | null,"starts_at": string,"status": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "buffer_minutes_snapshot"?: number | null,"created_at"?: string,"customer_id"?: string | null,"duration_minutes_snapshot"?: number | null,"ends_at": string,"establishment_id": string,"id"?: string,"idempotency_key"?: string | null,"kind": string,"price_cents_snapshot"?: number | null,"professional_id": string,"service_id"?: string | null,"service_name_snapshot"?: string | null,"starts_at": string,"status"?: string
+                    "buffer_minutes_snapshot"?: number | null,"cancellation_reason"?: string | null,"created_at"?: string,"customer_id"?: string | null,"duration_minutes_snapshot"?: number | null,"ends_at": string,"establishment_id": string,"id"?: string,"idempotency_key"?: string | null,"kind": string,"price_cents_snapshot"?: number | null,"professional_id": string,"service_id"?: string | null,"service_name_snapshot"?: string | null,"starts_at": string,"status"?: string
                   }
                   Update: {
-                    "buffer_minutes_snapshot"?: number | null,"created_at"?: string,"customer_id"?: string | null,"duration_minutes_snapshot"?: number | null,"ends_at"?: string,"establishment_id"?: string,"id"?: string,"idempotency_key"?: string | null,"kind"?: string,"price_cents_snapshot"?: number | null,"professional_id"?: string,"service_id"?: string | null,"service_name_snapshot"?: string | null,"starts_at"?: string,"status"?: string
+                    "buffer_minutes_snapshot"?: number | null,"cancellation_reason"?: string | null,"created_at"?: string,"customer_id"?: string | null,"duration_minutes_snapshot"?: number | null,"ends_at"?: string,"establishment_id"?: string,"id"?: string,"idempotency_key"?: string | null,"kind"?: string,"price_cents_snapshot"?: number | null,"professional_id"?: string,"service_id"?: string | null,"service_name_snapshot"?: string | null,"starts_at"?: string,"status"?: string
                   }
                   Relationships: [
                     {
@@ -73,14 +73,14 @@ isOneToOne: false
                   ]
                 },"establishments": {
                   Row: {
-                    "category_id": string,"city": string,"created_at": string,"description": string,"id": string,"image_path": string,"is_demo": boolean,"name": string,"neighborhood": string,"published": boolean,"slug": string,"state_code": string,"timezone": string
+                    "cancellation_notice_minutes": number,"category_id": string,"city": string,"created_at": string,"description": string,"id": string,"image_path": string,"is_demo": boolean,"name": string,"neighborhood": string,"published": boolean,"review_status": string,"slug": string,"state_code": string,"timezone": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "category_id": string,"city": string,"created_at"?: string,"description"?: string,"id"?: string,"image_path"?: string,"is_demo"?: boolean,"name": string,"neighborhood": string,"published"?: boolean,"slug": string,"state_code"?: string,"timezone"?: string
+                    "cancellation_notice_minutes"?: number,"category_id": string,"city": string,"created_at"?: string,"description"?: string,"id"?: string,"image_path"?: string,"is_demo"?: boolean,"name": string,"neighborhood": string,"published"?: boolean,"review_status"?: string,"slug": string,"state_code"?: string,"timezone"?: string
                   }
                   Update: {
-                    "category_id"?: string,"city"?: string,"created_at"?: string,"description"?: string,"id"?: string,"image_path"?: string,"is_demo"?: boolean,"name"?: string,"neighborhood"?: string,"published"?: boolean,"slug"?: string,"state_code"?: string,"timezone"?: string
+                    "cancellation_notice_minutes"?: number,"category_id"?: string,"city"?: string,"created_at"?: string,"description"?: string,"id"?: string,"image_path"?: string,"is_demo"?: boolean,"name"?: string,"neighborhood"?: string,"published"?: boolean,"review_status"?: string,"slug"?: string,"state_code"?: string,"timezone"?: string
                   }
                   Relationships: [
                     {
@@ -203,9 +203,86 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            "search_catalog":
+            "admin_customers":
+{ Args: { "p_limit"?: number,"p_offset"?: number,"p_query"?: string }; Returns: {
+              "appointments": number,"created_at": string,"display_name": string,"email": string,"id": string,"phone": string,"total_count": number
+            }[]
+                           },
+"audit_events":
+{ Args: { "p_limit"?: number,"p_offset"?: number }; Returns: {
+              "action": string,"actor_name": string,"created_at": string,"id": number,"space_name": string,"total_count": number
+            }[]
+                           },
+"available_slots":
+{ Args: { "p_day": string,"p_professional": string,"p_service": string }; Returns: {
+              "ends_at": string,"starts_at": string
+            }[]
+                           },
+"block_local":
+{ Args: { "p_end": string,"p_professional": string,"p_start": string }; Returns: string
+                           },
+"book_appointment":
+{ Args: { "p_expected_duration": number,"p_expected_price": number,"p_key": string,"p_professional": string,"p_service": string,"p_starts_at": string }; Returns: string
+                           },
+"catalog_cities":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "city": string,"state_code": string
+            }[]
+                           },
+"change_appointment":
+{ Args: { "p_id": string,"p_reason"?: string,"p_status": string }; Returns: undefined
+                           },
+"create_block":
+{ Args: { "p_ends_at": string,"p_professional": string,"p_starts_at": string }; Returns: string
+                           },
+"create_space":
+{ Args: { "p_category": string,"p_city": string,"p_name": string,"p_neighborhood": string }; Returns: string
+                           },
+"dashboard_metrics":
+{ Args: { "p_from": string,"p_space": string,"p_to": string }; Returns: Json
+                           },
+"list_appointments":
+{ Args: { "p_from": string,"p_limit"?: number,"p_offset"?: number,"p_scope": string,"p_space": string,"p_status"?: string,"p_to": string }; Returns: {
+              "customer_name": string,"customer_phone": string,"ends_at": string,"establishment_id": string,"id": string,"kind": string,"price_cents": number,"professional_id": string,"professional_name": string,"service_id": string,"service_name": string,"space_name": string,"starts_at": string,"status": string,"timezone": string,"total_count": number
+            }[]
+                           },
+"manage_member":
+{ Args: { "p_email": string,"p_permission": string,"p_remove"?: boolean,"p_space": string }; Returns: undefined
+                           },
+"my_access":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "establishment_id": string,"is_admin": boolean,"permission": string
+            }[]
+                           },
+"reschedule_appointment":
+{ Args: { "p_expected_duration": number,"p_expected_price": number,"p_id": string,"p_key": string,"p_starts_at": string }; Returns: string
+                           },
+"review_space":
+{ Args: { "p_id": string,"p_status": string }; Returns: undefined
+                           },
+"save_category":
+{ Args: { "p_active": boolean,"p_description": string,"p_id": string,"p_name": string,"p_order": number }; Returns: undefined
+                           },
+"save_hours":
+{ Args: { "p_end": number,"p_id": string,"p_professional": string,"p_remove"?: boolean,"p_start": number,"p_weekday": number }; Returns: string
+                           },
+"save_professional":
+{ Args: { "p_active": boolean,"p_bio": string,"p_id": string,"p_name": string,"p_services": (string)[],"p_space": string }; Returns: string
+                           },
+"save_service":
+{ Args: { "p_active": boolean,"p_buffer": number,"p_category": string,"p_duration": number,"p_id": string,"p_name": string,"p_price": number,"p_space": string }; Returns: string
+                           },
+"save_space":
+{ Args: { "p_category": string,"p_city": string,"p_description": string,"p_id": string,"p_name": string,"p_neighborhood": string,"p_notice": number,"p_timezone": string }; Returns: undefined
+                           },
+"search_catalog":
 { Args: { "p_category"?: string,"p_city": string,"p_limit"?: number,"p_offset"?: number,"p_query"?: string,"p_sort"?: string }; Returns: {
               "category_id": string,"city": string,"description": string,"id": string,"image_path": string,"is_demo": boolean,"name": string,"neighborhood": string,"price_cents": number,"slug": string,"total_count": number
+            }[]
+                           },
+"space_members":
+{ Args: { "p_space": string }; Returns: {
+              "display_name": string,"email": string,"permission": string,"user_id": string
             }[]
                            }
           }

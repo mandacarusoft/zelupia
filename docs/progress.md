@@ -1,15 +1,19 @@
 ﻿# Progresso
 
-## Etapa 1
+## Base e banco local
 
-Interface mobile-first, logo, tokens visuais, busca, categorias, detalhes, navegação e documentação entregues.
+React/TypeScript strict/Vite/Tailwind, identidade visual, catálogo e Supabase/PostgreSQL 17 locais via Docker/WSL. Dados de exemplo identificados. Sem publicação, push ou conexão com serviços hospedados.
 
-## Banco local
+## Etapa: contas e dashboards
 
-Instalados Docker Engine no Ubuntu/WSL e Supabase CLI 3.2.0 verificado. PostgreSQL 17, Auth, REST, Studio e e-mails de teste ativos localmente. Migration inicial aplicada: nove tabelas, FKs compostas, índices, constraints, funções SECURITY INVOKER, grants e RLS. Seed fictício determinístico aplicado. SQL consolidado e seed disponíveis em database/.
+Entregues três áreas reais: administração Zelupia, gestão do espaço e cliente. Cadastro/login/saída/recuperação de senha e perfil; indicadores calculados no banco, gráfico por período, listas paginadas, aprovação/suspensão, gestão de categorias, clientes e atividade. Espaços gerenciam serviços, profissionais/vínculos, expediente, bloqueios, perfil e acessos. Cliente consulta horários livres e cria/remarca/cancela reservas.
 
-Catálogo e detalhes agora consultam o PostgreSQL pela API Supabase, com tipos gerados, busca/ordenação/paginação no servidor e estados de carregamento/erro. Não há mais fallback em memória nem avaliações/vagas inventadas. Contas Auth foram testadas por API; a interface de login ainda não foi implementada.
+Migrations adicionais versionam administração privada, auditoria, publicação aprovada, RPCs transacionais e verificação de preço/duração na confirmação. RLS segue em todas as tabelas públicas. Nenhuma escrita direta na agenda ou promoção administrativa no navegador.
 
-38 testes SQL e smoke test com duas sessões Auth reais passaram. As contas descartáveis foram removidas. Testes Vitest e verificações do frontend descritos no README. Validação visual no navegador não foi executada porque o host de acesso estava indisponível.
+Validação executada: 38 verificações SQL; fluxo de API com sessões reais, isolamento de contas/empresas, gestão, aprovação, reservas simultâneas, idempotência, remarcações concorrentes e bloqueios concorrentes; recuperação de senha por e-mail local, troca e novo login; restauração do SQL consolidado em banco temporário; lint/typecheck/Vitest/build e analisadores SQL/segurança sem problemas.
 
-Pendente: interface de contas, gestão autorizada do catálogo, RPC transacional de reservas, remarcação/cancelamento e testes completos de concorrência. Escrita direta na agenda permanece bloqueada. Nada foi publicado ou vinculado a serviços remotos.
+Três acessos exclusivamente locais estão em .tools/acessos.local.txt, ignorados pelo Git e bloqueados por HTTP. Os testes descartáveis limpam somente seus próprios registros.
+
+Limite de verificação visual: leitura acessível do cadastro no Chrome realizada, mas captura de imagem/host DOM indisponíveis. Seguir docs/dashboard-testing.md para testar os painéis visualmente.
+
+Próxima etapa, após o teste do usuário: planejamento de hospedagem, custos, ambientes, domínio, autenticação/SMTP, backup, observabilidade e implantação. Não executada nesta entrega.

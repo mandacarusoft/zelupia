@@ -1,8 +1,8 @@
 ﻿# Zelupia
 
-Aplicação web mobile-first com React, TypeScript strict, Vite, Tailwind e **PostgreSQL/Supabase locais**.
+Marketplace de descoberta e agendamento de cuidados, com React, TypeScript strict, Vite, Tailwind e Supabase/PostgreSQL locais.
 
-## Executar no Windows
+## Executar
 
 ```sh
 npm ci
@@ -11,24 +11,46 @@ npm run db:env
 npm run dev
 ```
 
-O Docker Engine está instalado no Ubuntu-24.04/WSL2. Não é necessário Docker Desktop. O Supabase CLI 3.2.0 está fixado no projeto; a execução do banco usa o binário Linux verificado em .tools/supabase. Se o ambiente precisar ser reinstalado, veja docs/database.md.
-
-- App: http://127.0.0.1:5173 (confira a porta indicada pelo Vite).
-- Painel do banco, Supabase Studio: http://127.0.0.1:54323
-- API: http://127.0.0.1:54321
-- PostgreSQL: 127.0.0.1:54322, banco postgres, container supabase_db_zelupia.
+- Aplicação: http://127.0.0.1:5173
+- Administração Zelupia: http://127.0.0.1:5173/admin
+- Painel do espaço: http://127.0.0.1:5173/painel
+- Cadastro do cliente: http://127.0.0.1:5173/cadastro
+- Minha conta: http://127.0.0.1:5173/perfil
+- Meus agendamentos: http://127.0.0.1:5173/agendamentos
+- Studio: http://127.0.0.1:54323
 - E-mails de teste: http://127.0.0.1:54324
 
-As portas publicadas estão vinculadas a 127.0.0.1. Nenhum banco remoto, deploy ou push.
+Docker Engine e Supabase CLI executam no Ubuntu-24.04/WSL2. As portas permanecem vinculadas a 127.0.0.1. O wrapper db:start mantém o WSL ativo sem janela adicional; db:stop preserva os volumes. Nenhum serviço hospedado foi vinculado, nenhum deploy ou push foi feito.
 
-## Banco e SQL para uso futuro
+## Acessos para teste
 
-- database/zelupia.sql: estrutura consolidada, relacionamentos, constraints, índices, funções, grants e RLS.
-- database/seed.sql: exemplos fictícios, separados da estrutura.
-- supabase/migrations: fonte versionada das alterações.
-- src/types/database.ts: tipos gerados do banco local, não editados manualmente.
+Três contas reais do Auth local foram preparadas: administração, responsável pela Barbearia Estilo e cliente. E-mails e senhas geradas estão **somente em .tools/acessos.local.txt**, ignorado pelo Git e bloqueado por HTTP no Vite. Não usar essas contas em produção. A configuração pode ser repetida sem trocar senhas existentes:
 
-O SQL usa Supabase Auth (auth.users e auth.uid()). Deve ser aplicado em uma instância Supabase nova, que já provisiona os schemas e roles necessários; não é um instalador da infraestrutura Supabase em PostgreSQL puro. Não reaplique o consolidado em banco já inicializado: use migrations pendentes.
+```sh
+npm run db:accounts
+```
+
+Também é possível criar uma conta sua pela interface. Para conceder administração a essa conta local, execute no terminal confiável:
+
+```sh
+npm run admin:grant -- seu-email
+```
+
+O navegador não pode conceder administração da plataforma a si mesmo. Proprietários e gestores de espaços são definidos por vínculo com cada estabelecimento; um cliente pode também ter um ou mais espaços.
+
+## Funcionalidades
+
+**Cliente:** cadastro, entrada/saída, recuperação de senha pelo e-mail local, edição de nome/telefone, catálogo, busca, cidades e categorias do banco, escolha de serviço/profissional/data/horário, reserva, histórico, cancelamento e remarcação.
+
+**Espaço:** cadastro sujeito à aprovação, indicadores reais, agenda filtrada/paginada, serviços com preço/duração/intervalo, profissionais e vínculos de serviços, expediente semanal, bloqueios, perfil público, política de cancelamento e acessos de gestores/consulta.
+
+**Zelupia:** indicadores e gráfico por período, espaços com revisão/aprovação/suspensão, acesso operacional a cada espaço, clientes com busca/exportação da página, agenda global, categorias e atividade administrativa.
+
+Indicadores são calculados no banco, inclusive quando o resultado é zero. Volume de serviços agendados/concluídos não representa pagamentos recebidos. Não há pagamento online. O catálogo inclui exemplos claramente identificados; novos dados são persistidos no PostgreSQL.
+
+Regras: intervalo entre atendimentos conta como tempo ocupado; antecedência mínima de 15 minutos; agenda pública dos próximos 60 dias; cancelamento/remarcação com antecedência padrão de 120 minutos, configurável por espaço. Datas respeitam o fuso IANA do estabelecimento. Serviço inativo ou publicação suspensa não aceita novas reservas. Conclusão de atendimento exige gestor e término já ocorrido. Histórico é preservado; inativação substitui exclusão destrutiva.
+
+## Banco e SQL
 
 ```sh
 npm run db:status
@@ -39,13 +61,13 @@ npm run db:export
 npm run db:stop
 ```
 
-Parar preserva os dados em volumes Docker. Não execute db reset nem remova volumes para reiniciar o ambiente.
+- supabase/migrations: alterações versionadas; não editar migrations já aplicadas.
+- database/zelupia.sql: estrutura consolidada.
+- database/zelupia-completo.sql: estrutura + exemplos fictícios, para desenvolvimento NOVO.
+- database/seed.sql: exemplos separados; reexecução não sobrescreve registros existentes.
+- src/types/database.ts: tipos gerados do PostgreSQL.
 
-## O que funciona
-
-Catálogo, categorias, busca sem acentos, cidade, ordenação por nome/preço e detalhes vêm do PostgreSQL pela API Supabase. Filtros e paginação são executados no servidor; não há fallback silencioso para fixtures. Falhas de conexão têm estado de erro e tentativa novamente.
-
-O seed contém cinco espaços, cinco profissionais, dez serviços e 25 períodos semanais, todos fictícios. Não contém usuários ou senhas. Foram removidas as avaliações e vagas fictícias; não há confirmação de reserva. O serviço Auth está configurado e testado, mas sua interface de cadastro/login fica para a próxima entrega.
+Os SQLs exigem a infraestrutura Supabase Auth/roles, não são instaladores do Supabase em PostgreSQL puro. Não reaplicar consolidado em banco já inicializado. Nenhuma senha, conta de teste ou dado privado integra o SQL exportado. Nunca usar db reset/prune/remoção de volumes para reiniciar o ambiente.
 
 ## Verificar
 
@@ -55,13 +77,11 @@ npm run typecheck
 npm test
 npm run db:test
 npm run db:smoke
+npm run db:test:flows
+npm run db:test:auth
 npm run build
 ```
 
-O db:test executa 38 verificações de RLS e integridade em transação com rollback. O db:smoke cria duas contas descartáveis no Auth local, valida sessões e isolamento pela API com os tokens dos próprios usuários e remove apenas essas contas ao terminar. Não usar esse teste em banco remoto.
+A suíte SQL usa fixtures próprias e rollback; as suítes de API usam contas descartáveis e removem somente o que criaram. Testes de autorização usam JWTs reais, sem service_role nas asserções. Testes de agenda disputam horários em paralelo.
 
-Teste manual: abrir em celular/desktop, buscar essencia e pedicure, alternar categorias e cidades, ordenar por menor preço e abrir os serviços. Pare o banco e use Tentar novamente para conferir o estado de erro. Reinicie-o para recuperar o catálogo. Navegue também com Tab e Enter.
-
-Documentação: docs/database.md, docs/architecture.md, docs/development.md, docs/decisions.md, docs/progress.md e docs/deployment.md.
-
-Arquivo único para desenvolvimento novo: database/zelupia-completo.sql (estrutura e exemplos fictícios).
+Roteiro manual e limites desta entrega: docs/dashboard-testing.md. Modelo e segurança: docs/database.md e docs/architecture.md. Próxima etapa após validar esta entrega: planejamento da hospedagem, ainda sem publicar.

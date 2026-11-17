@@ -1,0 +1,14 @@
+export function friendlyError(error: unknown) {
+  const message = error && typeof error === 'object' && 'message' in error ? String(error.message) : 'Não foi possível concluir. Tente novamente.';
+  if (/Invalid login credentials/i.test(message)) return 'E-mail ou senha incorretos.';
+  if (/already registered|already been registered/i.test(message)) return 'Este e-mail já está cadastrado. Entre ou recupere seu acesso.';
+  if (/Email not confirmed/i.test(message)) return 'Confirme seu e-mail antes de entrar.';
+  if (/fetch failed|Failed to fetch|NetworkError/i.test(message)) return 'Sem conexão com o servidor local. Confira se o banco está iniciado.';
+  if (/rate limit|too many requests/i.test(message)) return 'Muitas tentativas. Aguarde um pouco e tente novamente.';
+  if (/23514|check constraint|violates.*constraint/i.test(message)) return 'Confira os valores preenchidos e os limites indicados no formulário.';
+  if (/exclusion constraint|conflicting key/i.test(message)) return 'Este período se sobrepõe a outro horário. Escolha um período livre.';
+  if (/duplicate key/i.test(message)) return 'Esse registro já existe.';
+  if (/permission denied/i.test(message)) return 'Sua conta não tem permissão para esta ação.';
+  if (/Password should/i.test(message)) return 'A senha precisa ter ao menos 10 caracteres.';
+  return message;
+}

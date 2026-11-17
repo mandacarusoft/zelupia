@@ -1,11 +1,23 @@
 ﻿# Decisões
 
-Interface mobile-first, identidade violeta/menta e logo fornecida preservadas. React Router para URLs e navegação; Tailwind com plugin oficial Vite. Referências: https://vite.dev/guide/ e https://tailwindcss.com/docs/installation/using-vite.
+## Base
 
-Após autorização explícita para instalação, adotado PostgreSQL 17 via Supabase CLI/Docker no Ubuntu-24.04/WSL já existente. MariaDB/XAMPP não foi usado nem alterado. CLI 3.2.0 e cliente supabase-js 2.119.0 fixados. Seguidas documentação oficial Docker Ubuntu e comandos --help da versão do CLI. CLI v3 usa destino local por padrão; não são passadas flags remotas.
+React/Vite/TypeScript strict/Tailwind, interface mobile-first e identidade violeta/menta da Zelupia. Logo fornecida preservada; imagens de espaços são ilustrativas locais. Um único projeto, sem servidor Express ou serviços hospedados.
 
-Rede Docker dedicada zelupia-local com binding em 127.0.0.1. Sem Docker Desktop, API TCP do Docker, serviço de produção ou scripts destrutivos. Volumes preservados ao parar.
+## Contas e operação
 
-Catálogo passa a ser consultado no banco, sem fixtures de fallback. Categorias extensíveis por dados; ícones desconhecidos usam fallback visual. Sem avaliações e horários fictícios na interface. Auth real configurado e testado; interface de login posterior. Escrita na agenda negada até RPC completa.
+Supabase Auth real para cadastro, login, sessão, logout e recuperação. Perfil privado por usuário; a mesma conta pode ser cliente e membro de espaços. Papéis de negócio por vínculo, sem role global em profiles e sem confiar em user_metadata para autorizar.
 
-SQL consolidado gerado a partir das migrations; seed separado para evitar inclusão acidental de dados fictícios em produção. Tipos gerados do banco, não duplicados manualmente.
+Administração da Zelupia em tabela privada, provisionada por procedimento confiável local. O usuário não pode selecionar administração no cadastro. Três contas locais para teste têm senhas geradas e guardadas fora do código público. Arquivos de credenciais são ignorados e negados pelo Vite.
+
+Espaços novos passam por aprovação. A administração acompanha métricas reais, cadastros, agenda e atividade. Gestão do espaço organiza equipe, catálogo, horários, bloqueios e acessos. Dados vazios permanecem vazios, sem avaliações, faturamento ou atendimentos inventados.
+
+## Reservas
+
+Implementada agenda real para os painéis refletirem a operação. Reservas e bloqueios no mesmo ledger temporal; FKs compostas evitam cruzamento de espaços. RPCs privadas privilegiadas são necessárias para validar e escrever atomicamente sem liberar escrita direta. Wrappers públicos são invoker. Auth/autorização, search_path e EXECUTE são controlados. Auditoria não registra payloads sensíveis.
+
+Preço/duração finais vêm do banco; comparação com valores apresentados protege a confirmação. Cancelamento e remarcação têm antecedência configurável, padrão de duas horas. Sem pagamento online: valores nos indicadores representam volume de serviços, não dinheiro recebido pela plataforma.
+
+## Etapa seguinte
+
+Aguardar teste desta entrega antes de planejar hospedagem. Não houve deploy, vínculo remoto, push ou preparação de contas de produção. SMTP/confirmacão de e-mail, domínio, ambientes, backups e observabilidade serão tratados no planejamento posterior.

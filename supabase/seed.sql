@@ -6,12 +6,12 @@ insert into public.categories (id, name, description, display_order) values
 ('sobrancelhas','Sobrancelhas','Realce a sua expressão',4)
 on conflict do nothing;
 
-insert into public.establishments (id, slug, name, category_id, city, neighborhood, description, image_path, published, is_demo) values
-('10000000-0000-4000-8000-000000000001','barbearia-estilo','Barbearia Estilo','barbearia','Ipaumirim','Canaúna','Corte masculino · Barba · Acabamento','/images/barbearia.webp',true,true),
-('10000000-0000-4000-8000-000000000002','studio-bella','Studio Bella','unhas','Ipaumirim','Centro','Manicure · Pedicure · Esmaltação','/images/unhas.webp',true,true),
-('10000000-0000-4000-8000-000000000003','espaco-essencia','Espaço Essência','cabelo','Ipaumirim','Centro','Corte feminino · Escova · Hidratação','/images/cabelo.webp',true,true),
-('10000000-0000-4000-8000-000000000004','olhar-studio','Olhar Studio','sobrancelhas','Ipaumirim','Canaúna','Design · Henna · Cuidado com o olhar','/images/sobrancelhas.webp',true,true),
-('10000000-0000-4000-8000-000000000005','atelier-cuidado','Ateliê do Cuidado','cabelo','Lavras da Mangabeira','Centro','Corte · Coloração · Tratamentos','/images/cabelo.webp',true,true)
+insert into public.establishments (id, slug, name, category_id, city, neighborhood, description, image_path, published, is_demo, review_status) values
+('10000000-0000-4000-8000-000000000001','barbearia-estilo','Barbearia Estilo','barbearia','Ipaumirim','Canaúna','Corte masculino · Barba · Acabamento','/images/barbearia.webp',true,true,'approved'),
+('10000000-0000-4000-8000-000000000002','studio-bella','Studio Bella','unhas','Ipaumirim','Centro','Manicure · Pedicure · Esmaltação','/images/unhas.webp',true,true,'approved'),
+('10000000-0000-4000-8000-000000000003','espaco-essencia','Espaço Essência','cabelo','Ipaumirim','Centro','Corte feminino · Escova · Hidratação','/images/cabelo.webp',true,true,'approved'),
+('10000000-0000-4000-8000-000000000004','olhar-studio','Olhar Studio','sobrancelhas','Ipaumirim','Canaúna','Design · Henna · Cuidado com o olhar','/images/sobrancelhas.webp',true,true,'approved'),
+('10000000-0000-4000-8000-000000000005','atelier-cuidado','Ateliê do Cuidado','cabelo','Lavras da Mangabeira','Centro','Corte · Coloração · Tratamentos','/images/cabelo.webp',true,true,'approved')
 on conflict do nothing;
 
 insert into public.professionals (id, establishment_id, display_name, bio)

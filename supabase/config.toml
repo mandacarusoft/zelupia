@@ -49,7 +49,7 @@ enabled = false
 [auth]
 enabled = true
 site_url = "http://127.0.0.1:5173"
-additional_redirect_urls = ["http://localhost:5173", "http://127.0.0.1:5173/perfil", "http://localhost:5173/perfil"]
+additional_redirect_urls = ["http://localhost:5173", "http://127.0.0.1:5173/perfil", "http://localhost:5173/perfil", "http://127.0.0.1:5173/redefinir-senha", "http://localhost:5173/redefinir-senha"]
 jwt_expiry = 3600
 enable_refresh_token_rotation = true
 enable_signup = true

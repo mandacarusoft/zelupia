@@ -1,11 +1,15 @@
 ﻿# Desenvolvimento
 
-Requisitos ativos: Windows, Git 2.55.0, Node 24.19.0, npm 11.17.0, Ubuntu-24.04/WSL2, Docker Engine 29.10.0 e Supabase CLI 3.2.0. Banco gerenciado pelos scripts npm run db:* descritos no README. Ferramentas foram instaladas mediante autorização explícita do usuário.
+Ambiente: Windows, Node 24.19.0, npm 11.17.0, Git 2.55.0, Ubuntu-24.04/WSL2, Docker 29.10.0 e Supabase CLI 3.2.0. Instalações anteriores foram autorizadas pelo usuário. Binário Linux do CLI verificado por SHA-256 em .tools, ignorado pelo Git.
 
-npm ci instala dependências travadas. npm run db:start e npm run db:env preparam API/configuração local; npm run dev inicia a interface. Não editar src/types/database.ts manualmente. Sempre executar npm run db:types após migrations e reiniciar Vite quando .env.local mudar.
+npm run db:start inicia o ambiente e mantém o WSL ativo em processo discreto. npm run db:stop para a stack com backup em volumes e encerra somente o processo de manutenção do projeto. Não cria tarefa de início do Windows nem muda execution policy persistente; Bypass vale só para o processo do wrapper local.
 
-.env.local contém somente a URL e chave pública de desenvolvimento; é ignorado pelo Git. Nunca colocar chaves administrativas, service_role ou conexão PostgreSQL em VITE_*. .tools armazena binários temporários e diagnósticos locais ignorados. A saída de inicialização é filtrada para não gravar chaves administrativas.
+npm run db:env escreve somente URL/chave pública em .env.local. Não copiar chaves administrativas para VITE_*. Reiniciar Vite quando o ambiente mudar. Tipos de src/types/database.ts são gerados, não editados manualmente.
 
-Verificações: lint, typecheck, Vitest, db:test, db:smoke e build. db:test roda em transação com rollback; db:smoke usa contas Auth descartáveis e limpa somente as criadas na execução. Conferência visual pelo navegador automatizado permanece indisponível nesta sessão; seguir o roteiro manual do README.
+npm run db:accounts prepara três contas Auth locais; senhas aleatórias ficam exclusivamente em .tools/acessos.local.txt e .tools/accounts.local.json. Vite bloqueia .tools por HTTP. Não imprimir senhas/tokens em logs nem incluir no SQL/bundle/repositório. Essas contas são para desenvolvimento e não devem ser migradas.
 
-O wrapper db:start mantém um processo WSL discreto enquanto o banco está em uso, pois serviços systemd sozinhos não mantêm a distribuição viva. db:stop encerra apenas o processo pertencente ao projeto após parar os containers. Nenhuma tarefa de inicialização do Windows foi criada. Referência: https://learn.microsoft.com/en-us/windows/wsl/systemd.
+Verificações no README: lint, typecheck, cinco testes Vitest, 38 testes SQL, smoke de Auth/API, fluxo dos painéis/concorrência, recuperação de senha e build. Suítes de integração removem somente os dados temporários criados por elas. Roteiro manual em dashboard-testing.md.
+
+Acesso visual: Computer Use leu a árvore acessível do cadastro no Chrome. O host DOM estava indisponível e as capturas de imagem falharam; não foi possível afirmar inspeção visual completa dos painéis. API/banco e respostas HTTP foram verificados.
+
+Referência de WSL/systemd: https://learn.microsoft.com/en-us/windows/wsl/systemd. Configuração de acesso a arquivos do Vite: https://vite.dev/config/server-options#server-fs-deny.
