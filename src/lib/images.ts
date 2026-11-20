@@ -1,0 +1,70 @@
+import { requireSupabase } from './supabase';
+import { centerCrop, IMAGE_SPECS, validateImageFile, type SpaceImageKind } from './image-crop';
+
+export { IMAGE_SPECS, type SpaceImageKind };
+export const SPACE_IMAGES_BUCKET = 'space-images';
+
+/** URL pública da imagem enviada, ou null quando o espaço ainda não tem foto. */
+export function spaceImageUrl(path: string | null | undefined): string | null {
+  if (!path) return null;
+  return requireSupabase().storage.from(SPACE_IMAGES_BUCKET).getPublicUrl(path).data.publicUrl;
+}
+
+/** Recorta, reduz e converte a foto para WebP no tamanho certo para capa ou logo. */
+export async function prepareSpaceImage(file: File, kind: SpaceImageKind): Promise<Blob> {
+  const problem = validateImageFile(file);
+  if (problem) throw new Error(problem);
+  const spec = IMAGE_SPECS[kind];
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new Error('Não foi possível ler esta imagem. Tente outra foto.');
+  });
+  try {
+    if (bitmap.width < 200 || bitmap.height < 200)
+      throw new Error('A imagem é muito pequena. Use pelo menos 200×200 pixels.');
+    const crop = centerCrop(bitmap.width, bitmap.height, spec.width, spec.height);
+    // Não amplia fotos pequenas: mantém a nitidez original.
+    const scale = Math.min(1, spec.width / crop.width);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(crop.width * scale);
+    canvas.height = Math.round(crop.height * scale);
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Seu navegador não conseguiu processar a imagem.');
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(bitmap, crop.x, crop.y, crop.width, crop.height, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.85));
+    if (!blob) throw new Error('Seu navegador não conseguiu converter a imagem.');
+    return blob;
+  } finally {
+    bitmap.close();
+  }
+}
+
+/** Envia a nova foto, troca no cadastro do espaço e apaga a anterior. */
+export async function uploadSpaceImage(spaceId: string, kind: SpaceImageKind, file: File): Promise<string> {
+  const client = requireSupabase();
+  const blob = await prepareSpaceImage(file, kind);
+  const path = `${spaceId}/${kind}-${crypto.randomUUID()}.webp`;
+  const upload = await client.storage
+    .from(SPACE_IMAGES_BUCKET)
+    .upload(path, blob, { contentType: 'image/webp', cacheControl: '31536000', upsert: false });
+  if (upload.error) throw upload.error;
+  const saved = await client.rpc('set_space_image', { p_space: spaceId, p_kind: kind, p_path: path });
+  if (saved.error) {
+    await client.storage.from(SPACE_IMAGES_BUCKET).remove([path]);
+    throw saved.error;
+  }
+  if (saved.data) await client.storage.from(SPACE_IMAGES_BUCKET).remove([saved.data]);
+  return path;
+}
+
+/** Remove a foto (o espaço volta a usar a imagem ilustrativa da categoria). */
+export async function removeSpaceImage(spaceId: string, kind: SpaceImageKind): Promise<void> {
+  const client = requireSupabase();
+  const saved = await client.rpc('set_space_image', {
+    p_space: spaceId,
+    p_kind: kind,
+    p_path: null as unknown as string,
+  });
+  if (saved.error) throw saved.error;
+  if (saved.data) await client.storage.from(SPACE_IMAGES_BUCKET).remove([saved.data]);
+}

@@ -1,0 +1,11 @@
+dist
+node_modules
+coverage
+.tools
+supabase
+database
+public
+imagens_exemplo
+package-lock.json
+src/types/database.ts
+*.md

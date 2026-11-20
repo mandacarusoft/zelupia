@@ -73,14 +73,14 @@ isOneToOne: false
                   ]
                 },"establishments": {
                   Row: {
-                    "cancellation_notice_minutes": number,"category_id": string,"city": string,"created_at": string,"description": string,"id": string,"image_path": string,"is_demo": boolean,"name": string,"neighborhood": string,"published": boolean,"review_status": string,"slug": string,"state_code": string,"timezone": string
+                    "cancellation_notice_minutes": number,"category_id": string,"city": string,"cover_path": string | null,"created_at": string,"description": string,"id": string,"image_path": string,"is_demo": boolean,"logo_path": string | null,"name": string,"neighborhood": string,"published": boolean,"review_status": string,"slug": string,"state_code": string,"timezone": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "cancellation_notice_minutes"?: number,"category_id": string,"city": string,"created_at"?: string,"description"?: string,"id"?: string,"image_path"?: string,"is_demo"?: boolean,"name": string,"neighborhood": string,"published"?: boolean,"review_status"?: string,"slug": string,"state_code"?: string,"timezone"?: string
+                    "cancellation_notice_minutes"?: number,"category_id": string,"city": string,"cover_path"?: string | null,"created_at"?: string,"description"?: string,"id"?: string,"image_path"?: string,"is_demo"?: boolean,"logo_path"?: string | null,"name": string,"neighborhood": string,"published"?: boolean,"review_status"?: string,"slug": string,"state_code"?: string,"timezone"?: string
                   }
                   Update: {
-                    "cancellation_notice_minutes"?: number,"category_id"?: string,"city"?: string,"created_at"?: string,"description"?: string,"id"?: string,"image_path"?: string,"is_demo"?: boolean,"name"?: string,"neighborhood"?: string,"published"?: boolean,"review_status"?: string,"slug"?: string,"state_code"?: string,"timezone"?: string
+                    "cancellation_notice_minutes"?: number,"category_id"?: string,"city"?: string,"cover_path"?: string | null,"created_at"?: string,"description"?: string,"id"?: string,"image_path"?: string,"is_demo"?: boolean,"logo_path"?: string | null,"name"?: string,"neighborhood"?: string,"published"?: boolean,"review_status"?: string,"slug"?: string,"state_code"?: string,"timezone"?: string
                   }
                   Relationships: [
                     {
@@ -203,7 +203,10 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            "admin_customers":
+            "accept_legal_terms":
+{ Args: { "p_version": string }; Returns: undefined
+                           },
+"admin_customers":
 { Args: { "p_limit"?: number,"p_offset"?: number,"p_query"?: string }; Returns: {
               "appointments": number,"created_at": string,"display_name": string,"email": string,"id": string,"phone": string,"total_count": number
             }[]
@@ -236,7 +239,7 @@ isOneToOne: false
 { Args: { "p_ends_at": string,"p_professional": string,"p_starts_at": string }; Returns: string
                            },
 "create_space":
-{ Args: { "p_category": string,"p_city": string,"p_name": string,"p_neighborhood": string }; Returns: string
+{ Args: { "p_category": string,"p_city": string,"p_marketing"?: boolean,"p_name": string,"p_neighborhood": string,"p_terms_version": string }; Returns: string
                            },
 "dashboard_metrics":
 { Args: { "p_from": string,"p_space": string,"p_to": string }; Returns: Json
@@ -254,6 +257,11 @@ isOneToOne: false
               "establishment_id": string,"is_admin": boolean,"permission": string
             }[]
                            },
+"my_legal_status":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "accepted": boolean,"current_version": string
+            }[]
+                           },
 "reschedule_appointment":
 { Args: { "p_expected_duration": number,"p_expected_price": number,"p_id": string,"p_key": string,"p_starts_at": string }; Returns: string
                            },
@@ -262,6 +270,9 @@ isOneToOne: false
                            },
 "save_category":
 { Args: { "p_active": boolean,"p_description": string,"p_id": string,"p_name": string,"p_order": number }; Returns: undefined
+                           },
+"save_day_hours":
+{ Args: { "p_break_end": number,"p_break_start": number,"p_end": number,"p_professional": string,"p_start": number,"p_weekday": number }; Returns: undefined
                            },
 "save_hours":
 { Args: { "p_end": number,"p_id": string,"p_professional": string,"p_remove"?: boolean,"p_start": number,"p_weekday": number }; Returns: string
@@ -277,8 +288,17 @@ isOneToOne: false
                            },
 "search_catalog":
 { Args: { "p_category"?: string,"p_city": string,"p_limit"?: number,"p_offset"?: number,"p_query"?: string,"p_sort"?: string }; Returns: {
-              "category_id": string,"city": string,"description": string,"id": string,"image_path": string,"is_demo": boolean,"name": string,"neighborhood": string,"price_cents": number,"slug": string,"total_count": number
+              "category_id": string,"city": string,"cover_path": string,"description": string,"id": string,"image_path": string,"is_demo": boolean,"logo_path": string,"name": string,"neighborhood": string,"price_cents": number,"slug": string,"total_count": number
             }[]
+                           },
+"set_space_image":
+{ Args: { "p_kind": string,"p_path": string,"p_space": string }; Returns: string
+                           },
+"set_space_marketing_consent":
+{ Args: { "p_granted": boolean,"p_space": string }; Returns: undefined
+                           },
+"space_marketing_consent":
+{ Args: { "p_space": string }; Returns: boolean
                            },
 "space_members":
 { Args: { "p_space": string }; Returns: {

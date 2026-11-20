@@ -16,7 +16,6 @@ if ! command -v docker >/dev/null; then
   apt-get update
   apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 fi
-systemctl start docker
 docker version --format 'Docker client={{.Client.Version}} server={{.Server.Version}}'
 mkdir -p .tools
 version=3.2.0
