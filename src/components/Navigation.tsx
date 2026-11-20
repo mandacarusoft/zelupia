@@ -8,7 +8,22 @@ const links = [
   { to: '/perfil', label: 'Perfil', icon: UserRound },
 ];
 export function Navigation({ desktop = false }: { desktop?: boolean }) {
-  return <nav className={desktop ? 'desktop-nav' : 'bottom-nav'} aria-label={desktop ? 'Navegação principal' : 'Navegação móvel'}>
-    {links.map(({ to, label, icon: Icon }) => <NavLink end={to === '/'} key={to} to={to} className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}><Icon size={21} /><span>{label}</span></NavLink>)}
-  </nav>;
+  return (
+    <nav
+      className={desktop ? 'desktop-nav' : 'bottom-nav'}
+      aria-label={desktop ? 'Navegação principal' : 'Navegação móvel'}
+    >
+      {links.map(({ to, label, icon: Icon }) => (
+        <NavLink
+          end={to === '/'}
+          key={to}
+          to={to}
+          className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
+        >
+          <Icon size={21} />
+          <span>{label}</span>
+        </NavLink>
+      ))}
+    </nav>
+  );
 }

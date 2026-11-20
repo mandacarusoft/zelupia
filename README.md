@@ -84,4 +84,8 @@ npm run build
 
 A suíte SQL usa fixtures próprias e rollback; as suítes de API usam contas descartáveis e removem somente o que criaram. Testes de autorização usam JWTs reais, sem service_role nas asserções. Testes de agenda disputam horários em paralelo.
 
+O mesmo conjunto (sem as suítes de banco) roda no GitHub Actions em .github/workflows/ci.yml, que também confere se database/ está em dia com as migrations. Use npm run format para formatar o código com Prettier.
+
+Perfis são criados no banco pelo trigger on_auth_user_created (migration 20261120120000) a partir dos metadados do cadastro.
+
 Roteiro manual e limites desta entrega: docs/dashboard-testing.md. Modelo e segurança: docs/database.md e docs/architecture.md. Próxima etapa após validar esta entrega: planejamento da hospedagem, ainda sem publicar.

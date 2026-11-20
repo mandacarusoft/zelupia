@@ -5,7 +5,6 @@ cli=.tools/supabase
 network=zelupia-local
 case "${1:-}" in
   start)
-    systemctl start docker
     if ! docker network inspect "$network" >/dev/null 2>&1; then
       docker network create -o com.docker.network.bridge.host_binding_ipv4=127.0.0.1 "$network" >/dev/null
     fi

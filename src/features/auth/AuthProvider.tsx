@@ -13,25 +13,51 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const client = requireSupabase();
     const { data } = client.auth.onAuthStateChange((event, next) => {
-      setSession(next); setAccess([]); setLoading(Boolean(next));
+      setSession(next);
+      setAccess([]);
+      setLoading(Boolean(next));
       if (event === 'PASSWORD_RECOVERY') setRecovery(true);
-      if (event === 'SIGNED_OUT') { setRecovery(false); setAccessError(''); }
+      if (event === 'SIGNED_OUT') {
+        setRecovery(false);
+        setAccessError('');
+      }
     });
     return () => data.subscription.unsubscribe();
   }, []);
   useEffect(() => {
     if (!session) return;
     const controller = new AbortController();
-    void requireSupabase().rpc('my_access').abortSignal(controller.signal).then(({ data, error }) => {
-      if (controller.signal.aborted) return;
-      setAccess(data ?? []); setAccessError(error ? 'Não foi possível verificar seus acessos. Tente novamente.' : ''); setLoading(false);
-    });
+    void requireSupabase()
+      .rpc('my_access')
+      .abortSignal(controller.signal)
+      .then(({ data, error }) => {
+        if (controller.signal.aborted) return;
+        setAccess(data ?? []);
+        setAccessError(error ? 'Não foi possível verificar seus acessos. Tente novamente.' : '');
+        setLoading(false);
+      });
     return () => controller.abort();
   }, [session, revision]);
   const signOut = async () => {
     const { error } = await requireSupabase().auth.signOut({ scope: 'local' });
     if (error) throw error;
-    setAccess([]); setSession(null); setRecovery(false);
+    setAccess([]);
+    setSession(null);
+    setRecovery(false);
   };
-  return <AuthContext.Provider value={{ session, access, loading, accessError, recovery, refreshAccess: () => setRevision(value => value + 1), signOut }}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider
+      value={{
+        session,
+        access,
+        loading,
+        accessError,
+        recovery,
+        refreshAccess: () => setRevision((value) => value + 1),
+        signOut,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
 }

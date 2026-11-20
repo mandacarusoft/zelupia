@@ -629,4 +629,349 @@ $$;
 revoke all on function public.catalog_cities() from public;
 grant execute on function public.catalog_cities() to anon,authenticated;
 
+
+-- Migration: 20261120120000_profile_on_signup.sql
+-- Perfil criado pelo próprio banco ao cadastrar o usuário no Auth.
+-- Antes o navegador inseria o perfil logo após o signUp, o que falhava quando a
+-- confirmação de e-mail está ativa (sem sessão) e perdia o telefone informado.
+-- Dados vêm de raw_user_meta_data (options.data do signUp) e são saneados aqui.
+create function private.handle_new_user() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_name text := btrim(coalesce(new.raw_user_meta_data ->> 'display_name', ''));
+  v_phone text := nullif(btrim(coalesce(new.raw_user_meta_data ->> 'phone', '')), '');
+begin
+  if v_name = '' then v_name := split_part(coalesce(new.email, ''), '@', 1); end if;
+  if btrim(v_name) = '' then v_name := 'Cliente Zelupia'; end if;
+  v_name := left(v_name, 120);
+  if v_phone is not null and char_length(v_phone) not between 8 and 30 then v_phone := null; end if;
+  insert into public.profiles (id, display_name, phone)
+  values (new.id, v_name, v_phone)
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+revoke all on function private.handle_new_user() from public, anon, authenticated;
+
+create trigger on_auth_user_created
+after insert on auth.users
+for each row execute function private.handle_new_user();
+
+-- Contas locais antigas que ficaram sem perfil.
+insert into public.profiles (id, display_name)
+select u.id, coalesce(nullif(left(btrim(u.raw_user_meta_data ->> 'display_name'), 120), ''), nullif(split_part(coalesce(u.email, ''), '@', 1), ''), 'Cliente Zelupia')
+from auth.users u
+where not exists (select 1 from public.profiles p where p.id = u.id)
+on conflict (id) do nothing;
+
+
+-- Migration: 20261120130000_day_hours_with_break.sql
+-- Expediente do dia em uma única operação: entrada, intervalo opcional e saída.
+-- Substitui os períodos já cadastrados naquele dia da semana para o profissional,
+-- gravando 1 período (sem intervalo) ou 2 períodos (antes e depois do intervalo).
+-- Tudo na mesma transação: ou o dia inteiro é salvo, ou nada muda.
+-- Os horários livres mostrados aos clientes (available_slots) já usam esses períodos,
+-- então o intervalo deixa automaticamente de oferecer horários.
+-- Alterar o expediente não cancela reservas já confirmadas.
+create function private.save_day_hours(
+  p_professional uuid,
+  p_weekday integer,
+  p_start integer,
+  p_break_start integer,
+  p_break_end integer,
+  p_end integer
+) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_space uuid;
+begin
+  select establishment_id into v_space from public.professionals where id = p_professional for update;
+  if v_space is null or not private.can_access(v_space, true) then
+    raise exception 'Sem permissão para alterar horários.' using errcode = '42501';
+  end if;
+  if p_weekday is null or p_weekday not between 0 and 6 then
+    raise exception 'Dia da semana inválido.' using errcode = '22023';
+  end if;
+  if p_start is null or p_end is null or p_start < 0 or p_end > 1440 or p_start >= p_end then
+    raise exception 'A saída precisa ser depois da entrada.' using errcode = '22023';
+  end if;
+  if (p_break_start is null) <> (p_break_end is null) then
+    raise exception 'Informe a saída e o retorno do intervalo, ou deixe os dois em branco.' using errcode = '22023';
+  end if;
+  if p_break_start is not null and not (p_start < p_break_start and p_break_start < p_break_end and p_break_end < p_end) then
+    raise exception 'O intervalo precisa ficar entre a entrada e a saída, com o retorno depois da saída para o intervalo.' using errcode = '22023';
+  end if;
+
+  delete from public.weekly_availability where professional_id = p_professional and weekday = p_weekday;
+  if p_break_start is null then
+    insert into public.weekly_availability(establishment_id, professional_id, weekday, start_minute, end_minute)
+    values (v_space, p_professional, p_weekday, p_start, p_end);
+  else
+    insert into public.weekly_availability(establishment_id, professional_id, weekday, start_minute, end_minute)
+    values (v_space, p_professional, p_weekday, p_start, p_break_start),
+           (v_space, p_professional, p_weekday, p_break_end, p_end);
+  end if;
+  perform private.audit('hours.updated', p_professional, v_space);
+end;
+$$;
+
+create function public.save_day_hours(
+  p_professional uuid,
+  p_weekday integer,
+  p_start integer,
+  p_break_start integer,
+  p_break_end integer,
+  p_end integer
+) returns void
+language sql security invoker set search_path = '' as $$
+  select private.save_day_hours(p_professional, p_weekday, p_start, p_break_start, p_break_end, p_end);
+$$;
+
+revoke all on function private.save_day_hours(uuid, integer, integer, integer, integer, integer) from public, anon, authenticated;
+revoke all on function public.save_day_hours(uuid, integer, integer, integer, integer, integer) from public, anon, authenticated;
+grant execute on function private.save_day_hours(uuid, integer, integer, integer, integer, integer) to authenticated;
+grant execute on function public.save_day_hours(uuid, integer, integer, integer, integer, integer) to authenticated;
+
+
+-- Migration: 20261120140000_legal_acceptances.sql
+-- Registro de aceite dos Termos de Uso e da Política de Privacidade (prova do consentimento)
+-- e da autorização opcional de divulgação do estabelecimento em canais de marketing.
+-- Tudo no schema private: não é exposto pela API; leitura e escrita somente pelas RPCs abaixo.
+
+-- Versão vigente dos documentos legais. Ao publicar nova versão, criar migration que troque
+-- este valor e atualizar LEGAL_VERSION em src/lib/legal.ts.
+create function private.current_legal_version() returns text
+language sql immutable set search_path = '' as $$ select '2026-11-20'::text $$;
+grant execute on function private.current_legal_version() to authenticated;
+
+create table private.legal_acceptances (
+  id bigint generated always as identity primary key,
+  -- Mantém a prova mesmo se a conta for excluída depois (user_id fica nulo).
+  user_id uuid references auth.users(id) on delete set null,
+  document text not null check (document in ('terms', 'privacy')),
+  version text not null check (char_length(version) between 1 and 40),
+  establishment_id uuid references public.establishments(id),
+  context text not null check (context in ('signup', 'space_signup', 'reacceptance')),
+  accepted_at timestamptz not null default now()
+);
+create index legal_acceptances_user_idx on private.legal_acceptances(user_id, document, version);
+revoke all on private.legal_acceptances from public, anon, authenticated;
+
+create table private.space_marketing_consent (
+  establishment_id uuid primary key references public.establishments(id),
+  granted boolean not null,
+  updated_by uuid references auth.users(id) on delete set null,
+  updated_at timestamptz not null default now()
+);
+revoke all on private.space_marketing_consent from public, anon, authenticated;
+
+-- Cadastro: se o app enviou terms_version nos metadados do signUp, registra o aceite.
+create or replace function private.handle_new_user() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_name text := btrim(coalesce(new.raw_user_meta_data ->> 'display_name', ''));
+  v_phone text := nullif(btrim(coalesce(new.raw_user_meta_data ->> 'phone', '')), '');
+  v_terms text := nullif(btrim(coalesce(new.raw_user_meta_data ->> 'terms_version', '')), '');
+begin
+  if v_name = '' then v_name := split_part(coalesce(new.email, ''), '@', 1); end if;
+  if btrim(v_name) = '' then v_name := 'Cliente Zelupia'; end if;
+  v_name := left(v_name, 120);
+  if v_phone is not null and char_length(v_phone) not between 8 and 30 then v_phone := null; end if;
+  insert into public.profiles (id, display_name, phone)
+  values (new.id, v_name, v_phone)
+  on conflict (id) do nothing;
+  if v_terms is not null then
+    insert into private.legal_acceptances (user_id, document, version, context)
+    values (new.id, 'terms', left(v_terms, 40), 'signup'), (new.id, 'privacy', left(v_terms, 40), 'signup');
+  end if;
+  return new;
+end;
+$$;
+
+-- Situação do usuário logado em relação à versão vigente.
+create function private.my_legal_status() returns table(current_version text, accepted boolean)
+language sql stable security definer set search_path = '' as $$
+  select private.current_legal_version(),
+    exists (select 1 from private.legal_acceptances a where a.user_id = auth.uid() and a.document = 'terms' and a.version = private.current_legal_version())
+    and exists (select 1 from private.legal_acceptances a where a.user_id = auth.uid() and a.document = 'privacy' and a.version = private.current_legal_version());
+$$;
+create function public.my_legal_status() returns table(current_version text, accepted boolean)
+language sql stable security invoker set search_path = '' as $$ select * from private.my_legal_status() $$;
+
+-- Aceite da versão vigente por quem já tem conta (contas antigas ou após atualização dos termos).
+create function private.accept_legal_terms(p_version text) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then raise exception 'Entre na sua conta.' using errcode = '42501'; end if;
+  if p_version is distinct from private.current_legal_version() then
+    raise exception 'Os termos foram atualizados. Recarregue a página e leia a versão atual.' using errcode = '22023';
+  end if;
+  insert into private.legal_acceptances (user_id, document, version, context)
+  values (auth.uid(), 'terms', p_version, 'reacceptance'), (auth.uid(), 'privacy', p_version, 'reacceptance');
+end;
+$$;
+create function public.accept_legal_terms(p_version text) returns void
+language sql security invoker set search_path = '' as $$ select private.accept_legal_terms(p_version) $$;
+
+-- Cadastro de espaço passa a exigir o aceite dos termos e registra a autorização de divulgação.
+-- A versão antiga (sem aceite) é removida para que não seja possível contorná-lo.
+drop function public.create_space(text, text, text, text);
+create function private.create_space_with_terms(p_name text, p_category text, p_city text, p_neighborhood text, p_terms_version text, p_marketing boolean)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare v_id uuid;
+begin
+  if p_terms_version is distinct from private.current_legal_version() then
+    raise exception 'Aceite os Termos de Uso e a Política de Privacidade vigentes para cadastrar o espaço.' using errcode = '22023';
+  end if;
+  v_id := private.create_space(p_name, p_category, p_city, p_neighborhood);
+  insert into private.legal_acceptances (user_id, document, version, establishment_id, context)
+  values (auth.uid(), 'terms', p_terms_version, v_id, 'space_signup'), (auth.uid(), 'privacy', p_terms_version, v_id, 'space_signup');
+  insert into private.space_marketing_consent (establishment_id, granted, updated_by)
+  values (v_id, coalesce(p_marketing, false), auth.uid());
+  return v_id;
+end;
+$$;
+create function public.create_space(p_name text, p_category text, p_city text, p_neighborhood text, p_terms_version text, p_marketing boolean default false)
+returns uuid language sql security invoker set search_path = '' as $$
+  select private.create_space_with_terms(p_name, p_category, p_city, p_neighborhood, p_terms_version, p_marketing)
+$$;
+
+-- Autorização de divulgação: leitura e revogação a qualquer momento por quem gerencia o espaço.
+create function private.space_marketing_consent(p_space uuid) returns boolean
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not private.can_access(p_space, false) then raise exception 'Sem acesso a este espaço.' using errcode = '42501'; end if;
+  return coalesce((select granted from private.space_marketing_consent where establishment_id = p_space), false);
+end;
+$$;
+create function public.space_marketing_consent(p_space uuid) returns boolean
+language sql stable security invoker set search_path = '' as $$ select private.space_marketing_consent(p_space) $$;
+
+create function private.set_space_marketing_consent(p_space uuid, p_granted boolean) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not private.can_access(p_space, true) then raise exception 'Sem permissão para alterar este espaço.' using errcode = '42501'; end if;
+  insert into private.space_marketing_consent (establishment_id, granted, updated_by, updated_at)
+  values (p_space, coalesce(p_granted, false), auth.uid(), now())
+  on conflict (establishment_id) do update set granted = excluded.granted, updated_by = excluded.updated_by, updated_at = excluded.updated_at;
+  perform private.audit(case when p_granted then 'marketing.granted' else 'marketing.revoked' end, p_space, p_space);
+end;
+$$;
+create function public.set_space_marketing_consent(p_space uuid, p_granted boolean) returns void
+language sql security invoker set search_path = '' as $$ select private.set_space_marketing_consent(p_space, p_granted) $$;
+
+revoke all on function
+  private.my_legal_status(), private.accept_legal_terms(text),
+  private.create_space_with_terms(text, text, text, text, text, boolean),
+  private.space_marketing_consent(uuid), private.set_space_marketing_consent(uuid, boolean),
+  public.my_legal_status(), public.accept_legal_terms(text),
+  public.create_space(text, text, text, text, text, boolean),
+  public.space_marketing_consent(uuid), public.set_space_marketing_consent(uuid, boolean)
+from public, anon, authenticated;
+grant execute on function
+  private.my_legal_status(), private.accept_legal_terms(text),
+  private.create_space_with_terms(text, text, text, text, text, boolean),
+  private.space_marketing_consent(uuid), private.set_space_marketing_consent(uuid, boolean),
+  public.my_legal_status(), public.accept_legal_terms(text),
+  public.create_space(text, text, text, text, text, boolean),
+  public.space_marketing_consent(uuid), public.set_space_marketing_consent(uuid, boolean)
+to authenticated;
+-- private.create_space continua executável apenas como etapa interna de create_space_with_terms.
+revoke execute on function private.create_space(text, text, text, text) from authenticated;
+
+
+-- Migration: 20261120150000_space_images.sql
+-- Fotos de capa e de perfil (logo) enviadas pelo próprio estabelecimento.
+-- Arquivos no bucket público space-images, em <establishment_id>/<cover|logo>-<uuid>.<ext>.
+-- Somente owner/manager do espaço (ou admin) enviam e removem arquivos da pasta do espaço.
+-- A troca da imagem exibida passa pela RPC set_space_image, que valida dono, tipo e existência do arquivo.
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('space-images', 'space-images', true, 5242880, array['image/webp', 'image/jpeg', 'image/png'])
+on conflict (id) do update set public = excluded.public, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+create policy space_images_insert on storage.objects for insert to authenticated
+with check (
+  bucket_id = 'space-images'
+  and name ~ '^[0-9a-f-]{36}/(cover|logo)-[0-9a-f-]{36}\.(webp|jpg|png)$'
+  and private.can_access((storage.foldername(name))[1]::uuid, true)
+);
+create policy space_images_delete on storage.objects for delete to authenticated
+using (
+  bucket_id = 'space-images'
+  and name ~ '^[0-9a-f-]{36}/'
+  and private.can_access((storage.foldername(name))[1]::uuid, true)
+);
+-- Leitura pública pela URL do bucket; listagem pela API restrita a quem gerencia o espaço.
+create policy space_images_select on storage.objects for select to authenticated
+using (
+  bucket_id = 'space-images'
+  and name ~ '^[0-9a-f-]{36}/'
+  and private.can_access((storage.foldername(name))[1]::uuid, false)
+);
+
+alter table public.establishments
+  add column cover_path text,
+  add column logo_path text,
+  add constraint establishments_cover_path_check check (
+    cover_path is null or (cover_path ~ '^[0-9a-f-]{36}/cover-[0-9a-f-]{36}\.(webp|jpg|png)$' and split_part(cover_path, '/', 1) = id::text)
+  ),
+  add constraint establishments_logo_path_check check (
+    logo_path is null or (logo_path ~ '^[0-9a-f-]{36}/logo-[0-9a-f-]{36}\.(webp|jpg|png)$' and split_part(logo_path, '/', 1) = id::text)
+  );
+comment on column public.establishments.cover_path is 'Foto de capa no bucket space-images. Nula: usa image_path ilustrativa.';
+comment on column public.establishments.logo_path is 'Foto de perfil/logo no bucket space-images.';
+
+-- Define ou remove (p_path nulo) a capa ou o logo. Devolve o caminho anterior para o app apagar o arquivo antigo.
+create function private.set_space_image(p_space uuid, p_kind text, p_path text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare v_old text;
+begin
+  if not private.can_access(p_space, true) then raise exception 'Sem permissão para alterar as fotos deste espaço.' using errcode = '42501'; end if;
+  if p_kind not in ('cover', 'logo') then raise exception 'Tipo de imagem inválido.' using errcode = '22023'; end if;
+  if p_path is not null then
+    if split_part(p_path, '/', 1) <> p_space::text or split_part(split_part(p_path, '/', 2), '-', 1) <> p_kind then
+      raise exception 'Arquivo não pertence a este espaço.' using errcode = '22023';
+    end if;
+    if not exists (select 1 from storage.objects o where o.bucket_id = 'space-images' and o.name = p_path) then
+      raise exception 'Envie a imagem antes de salvá-la.' using errcode = '22023';
+    end if;
+  end if;
+  if p_kind = 'cover' then
+    select cover_path into v_old from public.establishments where id = p_space for update;
+    update public.establishments set cover_path = p_path where id = p_space;
+  else
+    select logo_path into v_old from public.establishments where id = p_space for update;
+    update public.establishments set logo_path = p_path where id = p_space;
+  end if;
+  perform private.audit('space.image.' || p_kind, p_space, p_space);
+  return v_old;
+end;
+$$;
+create function public.set_space_image(p_space uuid, p_kind text, p_path text) returns text
+language sql security invoker set search_path = '' as $$ select private.set_space_image(p_space, p_kind, p_path) $$;
+revoke all on function private.set_space_image(uuid, text, text), public.set_space_image(uuid, text, text) from public, anon, authenticated;
+grant execute on function private.set_space_image(uuid, text, text), public.set_space_image(uuid, text, text) to authenticated;
+
+-- Catálogo passa a devolver capa e logo.
+drop function public.search_catalog(text, text, text, text, integer, integer);
+create function public.search_catalog(p_city text, p_query text default '', p_category text default '', p_sort text default 'name', p_limit integer default 12, p_offset integer default 0)
+returns table (id uuid, slug text, name text, category_id text, city text, neighborhood text, description text, image_path text, cover_path text, logo_path text, is_demo boolean, price_cents integer, total_count bigint)
+language sql stable security invoker set search_path = '' as $$
+  with matching as (
+    select e.id, e.slug, e.name, e.category_id, e.city, e.neighborhood, e.description, e.image_path, e.cover_path, e.logo_path, e.is_demo,
+      (select min(s.price_cents) from public.services s where s.establishment_id = e.id and s.active) as price_cents
+    from public.establishments e
+    where e.published and e.city = p_city
+      and (coalesce(p_category, '') = '' or e.category_id = p_category or exists (select 1 from public.services s where s.establishment_id = e.id and s.category_id = p_category and s.active))
+      and (btrim(coalesce(p_query, '')) = '' or position(extensions.unaccent(lower(btrim(left(p_query, 160)))) in extensions.unaccent(lower(e.name || ' ' || e.description || ' ' || e.neighborhood))) > 0
+        or exists (select 1 from public.services s join public.categories c on c.id = s.category_id where s.establishment_id = e.id and s.active and position(extensions.unaccent(lower(btrim(left(p_query, 160)))) in extensions.unaccent(lower(s.name || ' ' || s.description || ' ' || c.name))) > 0))
+  )
+  select matching.*, count(*) over () as total_count from matching
+  order by case when p_sort = 'price' then matching.price_cents end asc nulls last, matching.name, matching.id
+  limit least(greatest(coalesce(p_limit, 12), 1), 24) offset least(greatest(coalesce(p_offset, 0), 0), 10000);
+$$;
+revoke all on function public.search_catalog(text, text, text, text, integer, integer) from public;
+grant execute on function public.search_catalog(text, text, text, text, integer, integer) to anon, authenticated;
+
 COMMIT;
