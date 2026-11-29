@@ -23,6 +23,14 @@ export function friendlyError(error: unknown) {
   if (/23514|check constraint|violates.*constraint/i.test(message))
     return 'Confira os valores preenchidos e os limites indicados no formulário.';
   if (/permission denied/i.test(message)) return 'Sua conta não tem permissão para esta ação.';
-  if (/Password should/i.test(message)) return 'A senha precisa ter ao menos 10 caracteres.';
+  if (/Could not find the function|schema cache|column .* does not exist/i.test(message))
+    return 'O banco local está desatualizado. Rode "npm run db:migrate" e recarregue a página.';
+  if (/UPDATE requires a WHERE clause/i.test(message))
+    return 'O banco recusou a alteração. Rode "npm run db:migrate" e tente de novo.';
+  if (/should be different|different from the old/i.test(message))
+    return 'A nova senha precisa ser diferente da anterior.';
+  if (/Password should|weak password|weak_password/i.test(message))
+    return 'Use pelo menos 10 caracteres, com letra maiúscula, letra minúscula e número.';
+  if (/REAUTH_REQUIRED/.test(message)) return 'Por segurança, confirme sua senha para continuar.';
   return message;
 }

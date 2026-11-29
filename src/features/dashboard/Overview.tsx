@@ -9,6 +9,7 @@ import { money } from '../catalog/catalog';
 import { RemoteState } from '../../components/RemoteState';
 
 type Metrics = {
+  own?: boolean;
   spaces: number;
   pending_spaces: number;
   customers: number;
@@ -37,15 +38,23 @@ export function Overview({ spaceId = null }: { spaceId?: string | null }) {
   const data = overview.data;
   const cards = data
     ? [
+        data.own
+          ? {
+              label: 'Seus atendimentos concluídos',
+              value: data.completed,
+              detail: 'Somente os seus, no período',
+              icon: CalendarCheck2,
+              color: 'purple',
+            }
+          : {
+              label: spaceId ? 'Profissionais ativos' : 'Espaços cadastrados',
+              value: spaceId ? data.professionals : data.spaces,
+              detail: spaceId ? 'Sua equipe disponível' : `${data.pending_spaces} aguardando aprovação`,
+              icon: spaceId ? Users : Building2,
+              color: 'purple',
+            },
         {
-          label: spaceId ? 'Profissionais ativos' : 'Espaços cadastrados',
-          value: spaceId ? data.professionals : data.spaces,
-          detail: spaceId ? 'Sua equipe disponível' : `${data.pending_spaces} aguardando aprovação`,
-          icon: spaceId ? Users : Building2,
-          color: 'purple',
-        },
-        {
-          label: 'Agendamentos no período',
+          label: data.own ? 'Seus agendamentos no período' : 'Agendamentos no período',
           value: data.appointments,
           detail: `${data.confirmed} confirmados · ${data.cancelled} cancelados`,
           icon: CalendarCheck2,

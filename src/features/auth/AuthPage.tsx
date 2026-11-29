@@ -6,6 +6,9 @@ import { friendlyError } from '../../lib/errors';
 import { useAuth } from './auth-context';
 import { LEGAL_VERSION } from '../../lib/legal';
 import { TermsConsent } from '../legal/ConsentFields';
+import { SparkMark } from '../../components/SparkMark';
+import { markActivity } from '../../lib/session';
+import { PASSWORD_PATTERN, PASSWORD_MESSAGE } from '../../lib/password';
 
 export function AuthPage({ mode }: { mode: 'login' | 'signup' | 'forgot' | 'reset' }) {
   const auth = useAuth();
@@ -37,6 +40,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' | 'forgot' | 'rese
         const phone = String(form.get('phone') ?? '').trim();
         // O perfil é criado no banco pelo trigger on_auth_user_created a partir destes metadados,
         // inclusive quando a confirmação de e-mail está ativa e o signUp não devolve sessão.
+        markActivity();
         const { data, error: signupError } = await client.auth.signUp({
           email,
           password,
@@ -50,9 +54,14 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' | 'forgot' | 'rese
         if (data.session) navigate(destination, { replace: true });
         else setSuccess('Conta criada. Confira seu e-mail para confirmar o acesso.');
       } else if (mode === 'login') {
+        markActivity();
         const result = await client.auth.signInWithPassword({ email, password });
         if (result.error) throw result.error;
-        navigate(destination, { replace: true });
+        // Duas etapas ativadas: pede o código antes de seguir.
+        const level = await client.auth.mfa.getAuthenticatorAssuranceLevel();
+        if (level.data?.nextLevel === 'aal2' && level.data.currentLevel !== 'aal2')
+          navigate(`/verificacao?voltar=${encodeURIComponent(destination)}`, { replace: true });
+        else navigate(destination, { replace: true });
       } else if (mode === 'forgot') {
         const result = await client.auth.resetPasswordForEmail(email, {
           redirectTo: `${window.location.origin}/redefinir-senha`,
@@ -65,7 +74,8 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' | 'forgot' | 'rese
         if (password !== form.get('confirm')) throw new Error('As senhas precisam ser iguais.');
         const result = await client.auth.updateUser({ password });
         if (result.error) throw result.error;
-        await auth.signOut();
+        // Senha nova: encerra a sessão em todos os aparelhos.
+        await auth.signOut('global');
         setSuccess('Senha atualizada. Entre novamente com a nova senha.');
       }
     } catch (cause) {
@@ -101,7 +111,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' | 'forgot' | 'rese
           </span>
         </div>
         <span className="auth-flower" aria-hidden="true">
-          ✳
+          <SparkMark />
         </span>
       </aside>
       <section className="auth-form-panel">
@@ -112,6 +122,11 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' | 'forgot' | 'rese
             ? 'Crie sua conta para contratar serviços. Você também poderá cadastrar e gerenciar seu espaço.'
             : 'Tudo pronto para cuidar do seu próximo momento.'}
         </p>
+        {new URLSearchParams(location.search).get('motivo') === 'inatividade' && !error && mode === 'login' && (
+          <div className="notice" role="status">
+            Por segurança, sua sessão foi encerrada por falta de uso. Entre de novo para continuar.
+          </div>
+        )}
         {error && (
           <div className="notice error" role="alert">
             {error}
@@ -147,6 +162,9 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' | 'forgot' | 'rese
                     <input
                       name="phone"
                       type="tel"
+                      data-validate="phone"
+                      data-mask="phone"
+                      inputMode="numeric"
                       autoComplete="tel"
                       minLength={8}
                       maxLength={30}
@@ -161,6 +179,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' | 'forgot' | 'rese
                   <input
                     name="email"
                     type="email"
+                    data-mask="email"
                     autoComplete="email"
                     maxLength={254}
                     required
@@ -178,9 +197,11 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' | 'forgot' | 'rese
                         type={showPassword ? 'text' : 'password'}
                         autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                         minLength={mode === 'login' ? 1 : 10}
+                        pattern={mode === 'login' ? undefined : PASSWORD_PATTERN}
+                        data-pattern-message={PASSWORD_MESSAGE}
                         maxLength={128}
                         required
-                        placeholder={mode === 'login' ? 'Sua senha' : 'Pelo menos 10 caracteres'}
+                        placeholder={mode === 'login' ? 'Sua senha' : '10+ caracteres, com A-Z, a-z e número'}
                       />
                       <button
                         type="button"
@@ -197,6 +218,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' | 'forgot' | 'rese
                       <input
                         name="confirm"
                         type="password"
+                        data-match="password"
                         autoComplete="new-password"
                         minLength={10}
                         maxLength={128}

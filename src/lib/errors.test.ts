@@ -19,3 +19,11 @@ describe('Mensagens de erro amigáveis', () => {
     expect(friendlyError(null)).toBe('Não foi possível concluir. Tente novamente.');
   });
 });
+
+describe('banco desatualizado', () => {
+  it('orienta a rodar as migrations', () => {
+    expect(friendlyError({ message: 'Could not find the function public.x(p) in the schema cache' })).toContain(
+      'db:migrate',
+    );
+  });
+});

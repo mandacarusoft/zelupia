@@ -1,11 +1,13 @@
-﻿import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   ArrowLeft,
   Building2,
+  CalendarCheck,
   CalendarDays,
   ChevronDown,
+  CreditCard,
   CircleHelp,
   Clock3,
   LayoutDashboard,
@@ -17,6 +19,7 @@ import {
   Tags,
   UserRound,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { useAuth } from '../auth/auth-context';
@@ -25,18 +28,32 @@ import { useRemote } from '../../lib/useRemote';
 import { RemoteState } from '../../components/RemoteState';
 import { Overview } from './Overview';
 import { AdminSpaces, AdminCustomers, AuditPage, CategoriesPage } from './PlatformPages';
-import { ServicesPage, ProfessionalsPage, HoursPage, SettingsPage, MembersPage } from './SpacePages';
+import { ServicesPage, ProfessionalsPage, HoursPage, SettingsPage } from './SpacePages';
+import { TeamPage } from './TeamPage';
+import { PaymentSettingsPage } from '../payments/PaymentSettingsPage';
 import { AppointmentsList } from '../booking/AppointmentsList';
 import { BlockForm } from './BlockForm';
+import { AdminBilling } from './AdminBilling';
+import { BillingBanner } from '../billing/BillingBanner';
+import { SubscriptionPage } from '../billing/SubscriptionPage';
+import { useSpaceBilling } from '../billing/useSpaceBilling';
+import { publicImageUrl } from '../../lib/images';
 
 const adminItems = [
   ['', 'Visão geral', LayoutDashboard],
   ['espacos', 'Espaços', Building2],
+  ['assinaturas', 'Assinaturas', CreditCard],
   ['clientes', 'Clientes', Users],
   ['agenda', 'Agendamentos', CalendarDays],
   ['categorias', 'Categorias', Tags],
   ['atividade', 'Atividade', Activity],
 ] as const;
+type NavItem = readonly [string, string, typeof LayoutDashboard];
+const personalItems: NavItem[] = [
+  ['minha-agenda', 'Minha agenda', CalendarCheck],
+  ['meus-horarios', 'Meus horários', Clock3],
+];
+const staffItems: NavItem[] = [['', 'Visão geral', LayoutDashboard], ...personalItems];
 const spaceItems = [
   ['', 'Visão geral', LayoutDashboard],
   ['agenda', 'Agenda', CalendarDays],
@@ -45,6 +62,8 @@ const spaceItems = [
   ['horarios', 'Horários', Clock3],
   ['acessos', 'Acessos da equipe', ShieldCheck],
   ['configuracoes', 'Meu espaço', Settings2],
+  ['cobranca', 'Cobrança', Wallet],
+  ['assinatura', 'Assinatura', CreditCard],
 ] as const;
 export function Dashboard({ admin = false }: { admin?: boolean }) {
   const auth = useAuth();
@@ -80,7 +99,12 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
   }, [menuOpen]);
   const base = admin ? '/admin' : '/painel';
   const section = location.pathname.slice(base.length).replace(/^\//, '');
-  const items = admin ? adminItems : spaceItems;
+  const work = useRemote(`my-work:${auth.session?.user.id}:${auth.access.length}`, async (signal) => {
+    if (admin) return [];
+    const result = await requireSupabase().rpc('my_work').abortSignal(signal);
+    if (result.error) throw result.error;
+    return result.data;
+  });
   const memberships = auth.access.filter((item) => item.establishment_id);
   const isAdmin = auth.access.some((item) => item.is_admin);
   const requestedSpace = params.get('espaco') ?? '';
@@ -93,7 +117,7 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
       let query = requireSupabase()
         .from('establishments')
         .select(
-          'id,name,slug,review_status,published,is_demo,city,neighborhood,category_id,description,timezone,cancellation_notice_minutes,state_code,image_path,cover_path,logo_path,created_at',
+          'id,name,slug,review_status,published,is_demo,city,neighborhood,category_id,description,timezone,cancellation_notice_minutes,state_code,image_path,cover_path,logo_path,created_at,postal_code,ibge_code,street,street_number',
         )
         .order('name')
         .limit(100);
@@ -104,7 +128,7 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
         const requested = await requireSupabase()
           .from('establishments')
           .select(
-            'id,name,slug,review_status,published,is_demo,city,neighborhood,category_id,description,timezone,cancellation_notice_minutes,state_code,image_path,cover_path,logo_path,created_at',
+            'id,name,slug,review_status,published,is_demo,city,neighborhood,category_id,description,timezone,cancellation_notice_minutes,state_code,image_path,cover_path,logo_path,created_at,postal_code,ibge_code,street,street_number',
           )
           .eq('id', requestedSpace)
           .abortSignal(signal)
@@ -118,7 +142,20 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
   const selected = params.get('espaco') ?? spaces.data?.[0]?.id ?? '';
   const space = spaces.data?.find((item) => item.id === selected);
   const permission = memberships.find((item) => item.establishment_id === selected)?.permission;
-  const canManage = admin || isAdmin || permission === 'owner' || permission === 'manager';
+  // Dono (ou administração) controla o espaço; funcionário só vê o que é dele.
+  const isOwner = admin || isAdmin || permission === 'owner';
+  const myProfessional = work.data?.find((item) => item.establishment_id === selected)?.professional_id ?? null;
+  // No painel, quem atende aparece com a foto cadastrada em Profissionais (a foto do perfil de cliente é separada).
+  const myPhoto = publicImageUrl(work.data?.find((item) => item.establishment_id === selected)?.professional_photo);
+  const items: NavItem[] = admin
+    ? [...adminItems]
+    : isOwner
+      ? [...spaceItems, ...(myProfessional ? personalItems : [])]
+      : staffItems;
+  const billing = useSpaceBilling(admin || !isOwner ? undefined : space?.id, auth.session?.user.id);
+  // Teste/assinatura vencidos: painel só para consulta (a administração continua editando).
+  const billingBlocked = Boolean(billing.data?.blocked) && !isAdmin;
+  const canManage = isOwner && !billingBlocked;
   const sectionLabel = items.find((item) => item[0] === section)?.[1] ?? 'Página não encontrada';
   async function signOut() {
     try {
@@ -135,6 +172,8 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
         <Overview />
       ) : section === 'espacos' ? (
         <AdminSpaces />
+      ) : section === 'assinaturas' ? (
+        <AdminBilling />
       ) : section === 'clientes' ? (
         <AdminCustomers />
       ) : section === 'agenda' ? (
@@ -165,6 +204,35 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
         </Link>
       </div>
     );
+  else if (section === 'minha-agenda' || section === 'meus-horarios')
+    content = !myProfessional ? (
+      <div className="dashboard-empty">
+        <CalendarCheck size={36} />
+        <h2>Seu acesso ainda não está ligado a um profissional.</h2>
+        <p>Peça ao dono do espaço para ligar seu e-mail ao seu cadastro em Profissionais.</p>
+      </div>
+    ) : section === 'minha-agenda' ? (
+      <AppointmentsList
+        key={`${space.id}:${myProfessional}`}
+        scope="space"
+        spaceId={space.id}
+        professionalId={myProfessional}
+        canManage={canManage}
+      />
+    ) : (
+      <HoursPage space={space} canManage={false} onlyProfessional={myProfessional} />
+    );
+  else if (!isOwner && section !== '')
+    content = (
+      <div className="dashboard-empty">
+        <ShieldCheck size={36} />
+        <h2>Esta área é do dono do espaço.</h2>
+        <p>Se precisar mudar algo, fale com o responsável pelo {space.name}.</p>
+        <Link className="primary-button" to={`/painel/minha-agenda?espaco=${space.id}`}>
+          Ver minha agenda
+        </Link>
+      </div>
+    );
   else {
     content =
       section === '' ? (
@@ -182,8 +250,12 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
         <HoursPage space={space} canManage={canManage} />
       ) : section === 'configuracoes' ? (
         <SettingsPage space={space} canManage={canManage} saved={spaces.reload} />
+      ) : section === 'cobranca' ? (
+        <PaymentSettingsPage spaceId={space.id} canManage={canManage} />
+      ) : section === 'assinatura' ? (
+        <SubscriptionPage billing={billing} space={space} />
       ) : section === 'acessos' ? (
-        <MembersPage spaceId={space.id} canManage={canManage} canEdit={isAdmin || permission === 'owner'} />
+        <TeamPage spaceId={space.id} canEdit={canManage} isOwner={isOwner} />
       ) : (
         <div className="dashboard-empty">Página não encontrada.</div>
       );
@@ -200,7 +272,7 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
         </Link>
         <span className="workspace-badge">
           {admin ? <ShieldCheck size={13} /> : <Building2 size={13} />}
-          {admin ? 'ADMINISTRAÇÃO' : 'PAINEL DO ESPAÇO'}
+          {admin ? 'ADMINISTRAÇÃO' : isOwner ? 'PAINEL DO ESPAÇO' : 'ÁREA DA EQUIPE'}
         </span>
         <span className="sidebar-section">SEU DIA A DIA</span>
         <nav aria-label="Navegação do painel">
@@ -257,7 +329,13 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
             <span className="local-status">
               <span /> Ambiente local
             </span>
-            <span className="mini-avatar">{auth.session?.user.email?.[0].toUpperCase()}</span>
+            {myPhoto ? (
+              <span className="mini-avatar header-avatar-photo">
+                <img src={myPhoto} alt="" />
+              </span>
+            ) : (
+              <span className="mini-avatar">{auth.session?.user.email?.[0].toUpperCase()}</span>
+            )}
             <span className="account-email">{auth.session?.user.email}</span>
           </div>
           <button
@@ -272,7 +350,9 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
         <main className="dashboard-main" id="dashboard-content">
           <div className="dashboard-title-row">
             <div>
-              <span className="eyebrow">{admin ? 'TUDO SOB O SEU CUIDADO' : 'SEU NEGÓCIO, SEU PRÓXIMO PASSO'}</span>
+              <span className="eyebrow">
+                {admin ? 'TUDO SOB O SEU CUIDADO' : isOwner ? 'SEU NEGÓCIO, SEU PRÓXIMO PASSO' : 'SEU DIA DE TRABALHO'}
+              </span>
               <h1>
                 {sectionLabel}
                 <span>.</span>
@@ -300,7 +380,7 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
               </label>
             )}
           </div>
-          {space && (
+          {space && isOwner && (
             <div className={`space-status-strip ${space.review_status}`}>
               <span className={`status-badge ${space.review_status}`}>
                 {space.review_status === 'approved'
@@ -316,6 +396,9 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
                 {space.is_demo ? ' · Espaço de exemplo' : ''}
               </span>
             </div>
+          )}
+          {space && billing.data && section !== 'assinatura' && (
+            <BillingBanner billing={billing.data} spaceId={space.id} />
           )}
           {signOutError && (
             <div className="notice error" role="alert">
