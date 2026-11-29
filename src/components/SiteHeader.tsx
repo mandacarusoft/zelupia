@@ -2,10 +2,15 @@ import { Link } from 'react-router-dom';
 import { ChevronDown, MapPin } from 'lucide-react';
 import { Navigation } from './Navigation';
 import type { CityOption } from '../lib/cities';
+import { useAuth } from '../features/auth/auth-context';
 
 type Props = { city: string; cities: CityOption[]; onCityChange: (city: string) => void };
 
 export function SiteHeader({ city, cities, onCityChange }: Props) {
+  const auth = useAuth();
+  // Aparece só para quem já tem um espaço (dono) ou faz parte de uma equipe (funcionário).
+  const owner = auth.access.some((item) => item.permission === 'owner');
+  const staff = auth.access.some((item) => item.permission === 'staff');
   return (
     <header className="site-header">
       <div className="header-inner">
@@ -28,9 +33,11 @@ export function SiteHeader({ city, cities, onCityChange }: Props) {
           <ChevronDown size={15} />
         </label>
         <Navigation desktop />
-        <Link className="header-business-link" to="/painel">
-          Sou um espaço
-        </Link>
+        {(owner || staff) && (
+          <Link className="header-business-link" to="/painel">
+            {owner ? 'Sou um espaço' : 'Meu trabalho'}
+          </Link>
+        )}
       </div>
     </header>
   );

@@ -5,14 +5,20 @@ import { App } from './app/App';
 import './styles.css';
 import './dashboard.css';
 import { AuthProvider } from './features/auth/AuthProvider';
+import { ReauthProvider } from './features/auth/ReauthProvider';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { installFormValidation } from './lib/form-validation';
+
+installFormValidation();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
       <BrowserRouter>
         <AuthProvider>
-          <App />
+          <ReauthProvider>
+            <App />
+          </ReauthProvider>
         </AuthProvider>
       </BrowserRouter>
     </ErrorBoundary>

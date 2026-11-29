@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, MapPin, Sparkles } from 'lucide-react';
 import { requireSupabase } from '../../lib/supabase';
@@ -14,7 +14,10 @@ type Service = Pick<
   Database['public']['Tables']['services']['Row'],
   'id' | 'name' | 'price_cents' | 'duration_minutes' | 'buffer_minutes'
 >;
-type Professional = Pick<Database['public']['Tables']['professionals']['Row'], 'id' | 'display_name'>;
+type Professional = Pick<
+  Database['public']['Tables']['professionals']['Row'],
+  'id' | 'display_name' | 'bio' | 'photo_path'
+>;
 type Details = {
   space: Space | null;
   services: Service[];
@@ -41,7 +44,7 @@ export function DetailPage() {
         const space = await client
           .from('establishments')
           .select(
-            'id,slug,name,category_id,description,city,state_code,neighborhood,timezone,image_path,cover_path,logo_path,published,is_demo,created_at,review_status,cancellation_notice_minutes',
+            'id,slug,name,category_id,description,city,state_code,neighborhood,timezone,image_path,cover_path,logo_path,published,is_demo,created_at,review_status,cancellation_notice_minutes,postal_code,ibge_code,street,street_number',
           )
           .eq('slug', id ?? '')
           .eq('published', true)
@@ -64,7 +67,7 @@ export function DetailPage() {
             .abortSignal(controller.signal),
           client
             .from('professionals')
-            .select('id,display_name')
+            .select('id,display_name,bio,photo_path')
             .eq('establishment_id', space.data.id)
             .eq('active', true)
             .order('display_name')
@@ -125,7 +128,9 @@ export function DetailPage() {
                 </span>
                 <h1>{details.space.name}</h1>
                 <p className="detail-location">
-                  <MapPin size={17} /> {details.space.neighborhood}, {details.space.city} · {details.space.state_code}
+                  <MapPin size={17} />{' '}
+                  {details.space.street ? `${details.space.street}, ${details.space.street_number ?? 'S/N'} · ` : ''}
+                  {details.space.neighborhood}, {details.space.city} · {details.space.state_code}
                 </p>
               </div>
             </div>
@@ -155,6 +160,8 @@ export function DetailPage() {
             </div>
             <BookingPanel
               key={details.space.id}
+              spaceId={details.space.id}
+              spaceName={details.space.name}
               services={details.services}
               professionals={details.professionals}
               timezone={details.space.timezone}

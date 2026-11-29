@@ -2,6 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { requireSupabase } from '../../lib/supabase';
 import { AuthContext, type Access } from './auth-context';
+import { SessionGuard } from './SessionGuard';
+import { ACTIVITY_KEY } from '../../lib/session';
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
@@ -9,17 +11,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [access, setAccess] = useState<Access[]>([]);
   const [accessError, setAccessError] = useState('');
   const [recovery, setRecovery] = useState(false);
+  const [mfa, setMfa] = useState({ hasMfa: false, pending: false });
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     const client = requireSupabase();
+    let currentUser: string | null = null;
     const { data } = client.auth.onAuthStateChange((event, next) => {
+      const sameUser = Boolean(next && next.user.id === currentUser);
+      currentUser = next?.user.id ?? null;
       setSession(next);
-      setAccess([]);
-      setLoading(Boolean(next));
+      // Renovação ou nova confirmação de senha da mesma pessoa: atualiza sem esconder a tela.
+      if (!sameUser || event === 'SIGNED_OUT') {
+        setAccess([]);
+        setLoading(Boolean(next));
+      }
+      // Código das duas etapas aceito: libera na hora (sem esperar a nova consulta de acessos).
+      if (event === 'MFA_CHALLENGE_VERIFIED') setMfa({ hasMfa: true, pending: false });
       if (event === 'PASSWORD_RECOVERY') setRecovery(true);
       if (event === 'SIGNED_OUT') {
         setRecovery(false);
         setAccessError('');
+        setMfa({ hasMfa: false, pending: false });
       }
     });
     return () => data.subscription.unsubscribe();
@@ -27,20 +39,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!session) return;
     const controller = new AbortController();
-    void requireSupabase()
-      .rpc('my_access')
-      .abortSignal(controller.signal)
-      .then(({ data, error }) => {
-        if (controller.signal.aborted) return;
-        setAccess(data ?? []);
-        setAccessError(error ? 'Não foi possível verificar seus acessos. Tente novamente.' : '');
-        setLoading(false);
-      });
+    const client = requireSupabase();
+    void Promise.all([
+      client.rpc('my_access').abortSignal(controller.signal),
+      client.auth.mfa.getAuthenticatorAssuranceLevel(),
+    ]).then(([{ data, error }, level]) => {
+      if (controller.signal.aborted) return;
+      const next = level.data?.nextLevel ?? 'aal1';
+      const current = level.data?.currentLevel ?? 'aal1';
+      setMfa({ hasMfa: next === 'aal2', pending: next === 'aal2' && current !== 'aal2' });
+      setAccess(data ?? []);
+      setAccessError(error ? 'Não foi possível verificar seus acessos. Tente novamente.' : '');
+      setLoading(false);
+    });
     return () => controller.abort();
   }, [session, revision]);
-  const signOut = async () => {
-    const { error } = await requireSupabase().auth.signOut({ scope: 'local' });
+  const signOut = async (scope: 'local' | 'global' | 'others' = 'local') => {
+    const { error } = await requireSupabase().auth.signOut({ scope });
     if (error) throw error;
+    if (scope === 'others') return;
+    try {
+      window.localStorage.removeItem(ACTIVITY_KEY);
+    } catch {
+      // armazenamento indisponível
+    }
     setAccess([]);
     setSession(null);
     setRecovery(false);
@@ -53,11 +75,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         loading,
         accessError,
         recovery,
+        hasMfa: mfa.hasMfa,
+        mfaPending: mfa.pending,
         refreshAccess: () => setRevision((value) => value + 1),
         signOut,
       }}
     >
       {children}
+      <SessionGuard />
     </AuthContext.Provider>
   );
 }

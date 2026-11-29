@@ -2,15 +2,15 @@ project_id = "zelupia"
 
 [api]
 enabled = true
-port = 54321
+port = 55431
 schemas = ["public"]
 extra_search_path = ["public", "extensions"]
 max_rows = 100
 auto_expose_new_tables = false
 
 [db]
-port = 54322
-shadow_port = 54320
+port = 55432
+shadow_port = 55433
 major_version = 17
 health_timeout = "3m"
 
@@ -30,12 +30,12 @@ enabled = false
 
 [studio]
 enabled = true
-port = 54323
+port = 55434
 api_url = "http://127.0.0.1"
 
 [local_smtp]
 enabled = true
-port = 54324
+port = 55435
 
 [storage]
 # Fotos de capa e logo dos espaços (bucket space-images, criado por migration).
@@ -57,6 +57,34 @@ enable_refresh_token_rotation = true
 enable_signup = true
 enable_anonymous_sign_ins = false
 minimum_password_length = 10
+# Senha forte: letra minúscula, maiúscula e número.
+password_requirements = "lower_upper_letters_digits"
+
+# Sessão: no máximo 30 dias e expira após 8 h sem uso no servidor
+# (o app também sai sozinho: 30 min cliente/administração, 2 h dono/funcionário).
+# No Supabase hospedado, timebox/inatividade exigem o plano Pro.
+[auth.sessions]
+timebox = "720h"
+inactivity_timeout = "8h"
+
+# Verificação em duas etapas por app autenticador (obrigatória para o Super Admin no app).
+[auth.mfa]
+max_enrolled_factors = 10
+
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true
+
+
+# 5 senhas erradas seguidas bloqueiam a conta por 2 minutos (função no banco).
+[auth.hook.password_verification_attempt]
+enabled = true
+uri = "pg-functions://postgres/private/hook_password_verification_attempt"
+
+# Limite por IP (a cada 5 minutos): segura ataques com muitas contas ou muitas tentativas.
+[auth.rate_limit]
+sign_in_sign_ups = 15
+token_verifications = 15
 
 [auth.email]
 enabled = true

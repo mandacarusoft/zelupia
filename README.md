@@ -33,8 +33,19 @@ npm run db:accounts
 Também é possível criar uma conta sua pela interface. Para conceder administração a essa conta local, execute no terminal confiável:
 
 ```sh
-npm run admin:grant -- seu-email
+npm run superadmin -- definir seu-email
 ```
+
+### Super Admin (dono da plataforma)
+
+```
+npm run superadmin -- definir voce@email.com --senha "SuaSenhaForte" --nome "Seu Nome"
+npm run superadmin -- listar
+npm run superadmin -- remover voce@email.com
+npm run superadmin            # reaplica os Super Admins salvos (ex.: depois de recriar o banco)
+```
+
+`definir` cria a conta se ainda não existir (já confirmada; sem `--senha`, gera uma e mostra uma única vez) e concede acesso total. Conta existente mantém a senha. Os e-mails ficam em `.tools/superadmin.local.json` (ignorado pelo Git).
 
 O navegador não pode conceder administração da plataforma a si mesmo. Proprietários e gestores de espaços são definidos por vínculo com cada estabelecimento; um cliente pode também ter um ou mais espaços.
 

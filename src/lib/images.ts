@@ -1,5 +1,12 @@
 import { requireSupabase } from './supabase';
-import { centerCrop, IMAGE_SPECS, validateImageFile, type SpaceImageKind } from './image-crop';
+import {
+  centerCrop,
+  IMAGE_SPECS,
+  PROFESSIONAL_PHOTO,
+  validateImageFile,
+  type CropRect,
+  type SpaceImageKind,
+} from './image-crop';
 
 export { IMAGE_SPECS, type SpaceImageKind };
 export const SPACE_IMAGES_BUCKET = 'space-images';
@@ -67,4 +74,99 @@ export async function removeSpaceImage(spaceId: string, kind: SpaceImageKind): P
   });
   if (saved.error) throw saved.error;
   if (saved.data) await client.storage.from(SPACE_IMAGES_BUCKET).remove([saved.data]);
+}
+
+/** URL pública de qualquer arquivo do bucket de imagens (ex.: foto do profissional). */
+export const publicImageUrl = spaceImageUrl;
+
+/** Recorta na posição escolhida, reduz e converte para WebP. */
+export async function renderCrop(
+  file: File,
+  crop: CropRect,
+  output: { width: number; height: number; quality: number },
+): Promise<Blob> {
+  const problem = validateImageFile(file);
+  if (problem) throw new Error(problem);
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new Error('Não foi possível ler esta imagem. Tente outra foto.');
+  });
+  try {
+    if (bitmap.width < 120 || bitmap.height < 120)
+      throw new Error('A imagem é muito pequena. Use pelo menos 120×120 pixels.');
+    const scale = Math.min(1, output.width / crop.width);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(crop.width * scale));
+    canvas.height = Math.max(1, Math.round(crop.height * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Seu navegador não conseguiu processar a imagem.');
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(bitmap, crop.x, crop.y, crop.width, crop.height, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', output.quality));
+    if (!blob) throw new Error('Seu navegador não conseguiu converter a imagem.');
+    return blob;
+  } finally {
+    bitmap.close();
+  }
+}
+
+/** Envia a foto do profissional já recortada, troca no cadastro e apaga a anterior. */
+export async function uploadProfessionalPhoto(spaceId: string, professionalId: string, file: File, crop: CropRect) {
+  const client = requireSupabase();
+  const blob = await renderCrop(file, crop, PROFESSIONAL_PHOTO);
+  const path = `${spaceId}/professional-${crypto.randomUUID()}.webp`;
+  const upload = await client.storage
+    .from(SPACE_IMAGES_BUCKET)
+    .upload(path, blob, { contentType: 'image/webp', cacheControl: '31536000', upsert: false });
+  if (upload.error) throw upload.error;
+  const saved = await client.rpc('set_professional_photo', { p_professional: professionalId, p_path: path });
+  if (saved.error) {
+    await client.storage.from(SPACE_IMAGES_BUCKET).remove([path]);
+    throw saved.error;
+  }
+  if (saved.data) await client.storage.from(SPACE_IMAGES_BUCKET).remove([saved.data]);
+  return path;
+}
+
+export async function removeProfessionalPhoto(professionalId: string) {
+  const client = requireSupabase();
+  const saved = await client.rpc('set_professional_photo', {
+    p_professional: professionalId,
+    p_path: null as unknown as string,
+  });
+  if (saved.error) throw saved.error;
+  if (saved.data) await client.storage.from(SPACE_IMAGES_BUCKET).remove([saved.data]);
+}
+
+export const AVATARS_BUCKET = 'avatars';
+/** Foto de perfil da conta: 256×256 em WebP (≈10 KB). */
+const AVATAR = { width: 256, height: 256, quality: 0.8 };
+
+export function avatarUrl(path: string | null | undefined): string | null {
+  if (!path) return null;
+  return requireSupabase().storage.from(AVATARS_BUCKET).getPublicUrl(path).data.publicUrl;
+}
+
+/** Envia a foto de perfil já recortada, troca no perfil e apaga a anterior. */
+export async function uploadAvatar(userId: string, file: File, crop: CropRect) {
+  const client = requireSupabase();
+  const blob = await renderCrop(file, crop, AVATAR);
+  const path = `${userId}/avatar-${crypto.randomUUID()}.webp`;
+  const upload = await client.storage
+    .from(AVATARS_BUCKET)
+    .upload(path, blob, { contentType: 'image/webp', cacheControl: '31536000', upsert: false });
+  if (upload.error) throw upload.error;
+  const saved = await client.rpc('set_my_avatar', { p_path: path });
+  if (saved.error) {
+    await client.storage.from(AVATARS_BUCKET).remove([path]);
+    throw saved.error;
+  }
+  if (saved.data) await client.storage.from(AVATARS_BUCKET).remove([saved.data]);
+  return path;
+}
+
+export async function removeAvatar() {
+  const client = requireSupabase();
+  const saved = await client.rpc('set_my_avatar', { p_path: null as unknown as string });
+  if (saved.error) throw saved.error;
+  if (saved.data) await client.storage.from(AVATARS_BUCKET).remove([saved.data]);
 }

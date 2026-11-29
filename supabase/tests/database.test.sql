@@ -2,6 +2,8 @@
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 select no_plan();
+-- Token de teste com senha confirmada agora (claim amr), como logo após o login.
+select set_config('request.jwt.claims', json_build_object('amr', json_build_array(json_build_object('method','password','timestamp', extract(epoch from now())::bigint)))::text, true);
 -- Fixtures próprias da suíte: não dependem nem alteram os dados do usuário.
 insert into public.categories(id,name) values ('rls-barbearia','Barbearia'),('rls-unhas','Unhas'),('rls-cabelo','Cabelo'),('rls-sobrancelhas','Sobrancelhas');
 insert into public.establishments(id,slug,name,category_id,city,neighborhood,description,published,review_status) values
@@ -42,7 +44,7 @@ where id in ('a0000000-0000-4000-8000-000000000001','a0000000-0000-4000-8000-000
 insert into public.establishment_members (establishment_id,user_id,permission) values
 ('e1000000-0000-4000-8000-000000000001','a0000000-0000-4000-8000-000000000003','owner'),
 ('e1000000-0000-4000-8000-000000000002','a0000000-0000-4000-8000-000000000004','owner'),
-('e1000000-0000-4000-8000-000000000001','a0000000-0000-4000-8000-000000000005','viewer');
+('e1000000-0000-4000-8000-000000000001','a0000000-0000-4000-8000-000000000005','staff');
 insert into public.establishments (id,slug,name,category_id,city,neighborhood,published)
 values ('90000000-0000-4000-8000-000000000001','teste-rascunho','Rascunho privado','rls-cabelo','Cidade Teste RLS','Centro',false);
 insert into public.calendar_entries (id,establishment_id,professional_id,kind,customer_id,service_id,starts_at,ends_at,service_name_snapshot,price_cents_snapshot,duration_minutes_snapshot,buffer_minutes_snapshot,idempotency_key) values
@@ -148,5 +150,137 @@ select throws_ok($$insert into public.calendar_entries(establishment_id,professi
 select throws_ok($$insert into public.services(establishment_id,category_id,name,price_cents,duration_minutes) values ('e1000000-0000-4000-8000-000000000001','rls-barbearia','Preço inválido',-10,30)$$,'23514',null,'Preço negativo é rejeitado no banco');
 select throws_ok($$update public.establishments set timezone='Fuso/Inexistente' where id='e1000000-0000-4000-8000-000000000001'$$,'23514',null,'Fuso inválido rejeitado');
 select throws_ok($$insert into public.professional_services(professional_id,service_id,establishment_id) values ('e2000000-0000-4000-8000-000000000001','e3000000-0000-4000-8000-000000000003','e1000000-0000-4000-8000-000000000001')$$,'23503',null,'Serviço de outro estabelecimento é rejeitado');
+-- Endereço com CEP e município do IBGE.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000003',true);
+select lives_ok($$select public.save_space_address('e1000000-0000-4000-8000-000000000001','60110-000','ce','Fortaleza','2304400','Aldeota','Av. Santos Dumont','100')$$,'Dono salva endereço com CEP e IBGE');
+select is((select postal_code||'|'||state_code||'|'||city from public.establishments where id='e1000000-0000-4000-8000-000000000001'),'60110000|CE|Fortaleza','CEP normalizado e UF em maiúsculas');
+select throws_ok($$select public.save_space_address('e1000000-0000-4000-8000-000000000001','60110000','CE','São Paulo','3550308','Centro','Rua A','1')$$,'22023',null,'Município de outra UF é recusado');
+select throws_ok($$select public.save_space_address('e1000000-0000-4000-8000-000000000001','6011','CE','Fortaleza','2304400','Centro','Rua A','1')$$,'22023',null,'CEP incompleto é recusado');
+select throws_ok($$select public.save_space_address('e1000000-0000-4000-8000-000000000002','60110000','CE','Fortaleza','2304400','Centro','Rua A','1')$$,'42501',null,'Não altera endereço de outro espaço');
+reset role;
+
+-- PIX do espaço com sinal.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000003',true);
+select throws_ok($$select public.save_space_payment_settings('e1000000-0000-4000-8000-000000000001',true,'cpf','123','Barbearia','Cidade',50,'88999998888','')$$,'22023',null,'Chave PIX do espaço é validada');
+select lives_ok($$select public.save_space_payment_settings('e1000000-0000-4000-8000-000000000001',true,'email','pix@barbearia.invalid','Barbearia Estilo','Cidade',50,'(88) 99999-8888','Envie o comprovante')$$,'Dono configura PIX com sinal de 50%');
+select is((public.space_payment_settings('e1000000-0000-4000-8000-000000000001'))->>'whatsapp','5588999998888','WhatsApp normalizado com DDI');
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000001',true);
+select is((public.booking_payment_info('e1000000-0000-4000-8000-000000000001'))->>'deposit_percent','50','Cliente vê o percentual do sinal');
+select throws_ok($$select public.space_payment_settings('e1000000-0000-4000-8000-000000000001')$$,'42501',null,'Cliente não abre a configuração de cobrança');
+select public.book_appointment('e2000000-0000-4000-8000-000000000001','e3000000-0000-4000-8000-000000000001',
+  ((current_date + ((3 - extract(dow from current_date)::int + 7) % 7) + 7)::timestamp + time '12:00') at time zone 'America/Fortaleza',
+  'f0000000-0000-4000-8000-0000000000aa', 3000, 30) as paid_booking \gset
+select is((select payment_status||'|'||payment_due_cents from public.calendar_entries where id=:'paid_booking'),'pending|1500','Agendamento fica aguardando o sinal de 50%');
+select lives_ok(format('select public.claim_payment(%L)',:'paid_booking'),'Cliente informa que já pagou');
+select throws_ok(format('select public.mark_payment(%L,true)',:'paid_booking'),'42501',null,'Cliente não confirma o próprio pagamento');
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000003',true);
+select is((select payment_status from public.list_appointments('space','e1000000-0000-4000-8000-000000000001',current_date,current_date+20) where id=:'paid_booking'),'pending','Dono vê o pagamento pendente');
+select is((select count(*) from public.list_appointments('space','e1000000-0000-4000-8000-000000000001',current_date,current_date+20,'payment_pending')),1::bigint,'Filtro de pagamentos pendentes');
+select lives_ok(format('select public.mark_payment(%L,true)',:'paid_booking'),'Dono marca como pago');
+select is((select payment_status from public.calendar_entries where id=:'paid_booking'),'paid','Pagamento confirmado');
+select lives_ok($$select public.save_space_payment_settings('e1000000-0000-4000-8000-000000000001',false,'email','pix@barbearia.invalid','Barbearia Estilo','Cidade',50,'','')$$,'Dono desliga a cobrança pelo PIX');
+reset role;
+-- Foto de perfil.
+insert into storage.objects(bucket_id,name) values ('avatars','a0000000-0000-4000-8000-000000000001/avatar-11111111-1111-4111-8111-111111111111.webp');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000001',true);
+select lives_ok($$select public.set_my_avatar('a0000000-0000-4000-8000-000000000001/avatar-11111111-1111-4111-8111-111111111111.webp')$$,'Pessoa define a própria foto');
+select throws_ok($$select public.set_my_avatar('a0000000-0000-4000-8000-000000000002/avatar-11111111-1111-4111-8111-111111111111.webp')$$,'22023',null,'Não usa arquivo de outra pessoa');
+reset role;
+
+-- Perfis: Dono e Funcionário.
+insert into public.professionals(id,establishment_id,display_name) values ('e2000000-0000-4000-8000-000000000009','e1000000-0000-4000-8000-000000000001','Colega RLS');
+insert into public.calendar_entries(establishment_id,professional_id,kind,starts_at,ends_at) values
+('e1000000-0000-4000-8000-000000000001','e2000000-0000-4000-8000-000000000001','block','2031-01-02 12:00+00','2031-01-02 13:00+00'),
+('e1000000-0000-4000-8000-000000000001','e2000000-0000-4000-8000-000000000009','block','2031-01-02 12:00+00','2031-01-02 13:00+00');
+select throws_ok($$insert into public.establishment_members values ('e1000000-0000-4000-8000-000000000002','a0000000-0000-4000-8000-000000000001','manager',now())$$,'23514',null,'Só existem os perfis Dono e Funcionário');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000003',true);
+select throws_ok($$select public.give_professional_access('e2000000-0000-4000-8000-000000000001','nova@func.invalid',null)$$,'22023',null,'E-mail sem conta exige senha provisória');
+select is(public.give_professional_access('e2000000-0000-4000-8000-000000000001','Nova@Func.invalid','SenhaProvisoria1'),'created','Dono cria a conta do funcionário com senha provisória');
+select is((select pending_password from public.team_members('e1000000-0000-4000-8000-000000000001') where email='nova@func.invalid'),true,'Conta criada pede troca de senha');
+select throws_ok($$select public.give_professional_access('e2000000-0000-4000-8000-000000000009','nova@func.invalid',null)$$,'22023',null,'Uma conta por profissional no mesmo espaço');
+select is(public.give_professional_access('e2000000-0000-4000-8000-000000000009','client-b@example.invalid',null),'linked','Conta existente é ligada sem senha');
+select is((select count(*) from public.list_appointments('space','e1000000-0000-4000-8000-000000000001','2031-01-01','2031-01-03')),2::bigint,'Dono vê a agenda de todos');
+select is((select count(*) from public.list_appointments('space','e1000000-0000-4000-8000-000000000001','2031-01-01','2031-01-03','',20,0,'e2000000-0000-4000-8000-000000000001')),1::bigint,'Dono filtra a agenda por profissional');
+reset role;
+select set_config('request.jwt.claim.sub',(select id::text from auth.users where email='nova@func.invalid'),true);
+set local role authenticated;
+select is((select permission from public.my_work() where establishment_id='e1000000-0000-4000-8000-000000000001'),'staff','Funcionário enxerga seu vínculo');
+select is((select count(*) from public.list_appointments('space','e1000000-0000-4000-8000-000000000001','2031-01-01','2031-01-03')),1::bigint,'Funcionário vê só a própria agenda');
+select is((select count(*) from public.calendar_entries where establishment_id='e1000000-0000-4000-8000-000000000001' and starts_at='2031-01-02 12:00+00'),1::bigint,'Funcionário não lê a agenda dos colegas');
+select is((public.dashboard_metrics('e1000000-0000-4000-8000-000000000001','2031-01-01','2031-01-03'))->>'own','true','Indicadores do funcionário são só dele');
+select throws_ok($$select public.save_space('e1000000-0000-4000-8000-000000000001','Ataque','','rls-barbearia','Cidade Teste RLS','Centro','America/Fortaleza',120)$$,'42501',null,'Funcionário não edita o espaço');
+select throws_ok($$select public.block_local('e2000000-0000-4000-8000-000000000001','2031-02-01 10:00','2031-02-01 11:00')$$,'42501',null,'Funcionário não cria bloqueios');
+select throws_ok($$select public.space_billing('e1000000-0000-4000-8000-000000000001')$$,'42501',null,'Funcionário não vê a assinatura');
+select throws_ok($$select * from public.team_members('e1000000-0000-4000-8000-000000000001')$$,'42501',null,'Funcionário não vê a equipe');
+select throws_ok($$select public.give_professional_access('e2000000-0000-4000-8000-000000000009','x@func.invalid','SenhaProvisoria1')$$,'42501',null,'Funcionário não dá acessos');
+select throws_ok('select * from private.professional_accounts','42501',null,'Vínculos não são acessíveis pela API');
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000003',true);
+select lives_ok($$select public.remove_professional_access('e2000000-0000-4000-8000-000000000001')$$,'Dono remove o acesso');
+select is((select count(*) from public.team_members('e1000000-0000-4000-8000-000000000001') where email='nova@func.invalid'),0::bigint,'Sem vínculo, a pessoa sai da equipe');
+reset role;
+select is((select count(*) from auth.users where email='nova@func.invalid'),1::bigint,'A conta continua existindo como cliente');
+
+-- Segurança de sessão.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000003',true);
+select set_config('request.jwt.claims', json_build_object('amr', json_build_array(json_build_object('method','password','timestamp', extract(epoch from now())::bigint - 3600)))::text, true);
+select throws_ok($$select public.save_space_payment_settings('e1000000-0000-4000-8000-000000000001',false,'email','pix@barbearia.invalid','Barbearia Estilo','Cidade',50,'','')$$,'42501',null,'Senha confirmada há mais de 10 min não altera o PIX');
+select throws_ok($$select public.remove_professional_access('e2000000-0000-4000-8000-000000000009')$$,'42501',null,'Senha antiga não mexe na equipe');
+select lives_ok($$select public.save_space('e1000000-0000-4000-8000-000000000001','Barbearia Estilo','Corte e barba','rls-barbearia','Cidade Teste RLS','Centro','America/Fortaleza',120)$$,'Edição comum não pede a senha de novo');
+select set_config('request.jwt.claims', json_build_object('amr', json_build_array(json_build_object('method','password','timestamp', extract(epoch from now())::bigint)))::text, true);
+select throws_ok($$select public.give_professional_access('e2000000-0000-4000-8000-000000000009','fraca@func.invalid','senhafraca12')$$,'22023',null,'Senha provisória fraca é recusada');
+reset role;
+insert into auth.mfa_factors(id,user_id,status,factor_type) values ('c1000000-0000-4000-8000-000000000001','a0000000-0000-4000-8000-000000000003','verified','totp');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000003',true);
+select throws_ok($$select public.save_space('e1000000-0000-4000-8000-000000000001','Barbearia Estilo','Corte e barba','rls-barbearia','Cidade Teste RLS','Centro','America/Fortaleza',120)$$,'42501',null,'Com duas etapas ativadas, só a senha não basta');
+select set_config('request.jwt.claims', json_build_object('aal','aal2','amr', json_build_array(json_build_object('method','totp','timestamp', extract(epoch from now())::bigint)))::text, true);
+select lives_ok($$select public.save_space('e1000000-0000-4000-8000-000000000001','Barbearia Estilo','Corte e barba','rls-barbearia','Cidade Teste RLS','Centro','America/Fortaleza',120)$$,'Senha + código libera o painel');
+reset role;
+delete from auth.mfa_factors where id='c1000000-0000-4000-8000-000000000001';
+select set_config('request.jwt.claims', json_build_object('amr', json_build_array(json_build_object('method','password','timestamp', extract(epoch from now())::bigint)))::text, true);
+
+-- Bloqueio após 5 senhas erradas.
+select is((select private.hook_password_verification_attempt('{"user_id":"a0000000-0000-4000-8000-000000000002","valid":false}'::jsonb)->>'decision' from generate_series(1,4) offset 3),'continue','Até 4 erros o login segue normal');
+select is(private.hook_password_verification_attempt('{"user_id":"a0000000-0000-4000-8000-000000000002","valid":false}'::jsonb)->>'decision','reject','5º erro bloqueia a conta');
+select is(private.hook_password_verification_attempt('{"user_id":"a0000000-0000-4000-8000-000000000002","valid":true}'::jsonb)->>'decision','reject','Bloqueada, nem a senha certa entra');
+update private.login_attempts set locked_until = now() - interval '1 minute' where user_id = 'a0000000-0000-4000-8000-000000000002';
+select is(private.hook_password_verification_attempt('{"user_id":"a0000000-0000-4000-8000-000000000002","valid":true}'::jsonb)->>'decision','continue','Depois de 2 minutos a senha certa entra');
+select is((select count(*) from private.login_attempts where user_id = 'a0000000-0000-4000-8000-000000000002'),0::bigint,'Login certo zera as tentativas');
+set local role authenticated;
+select throws_ok($$select private.hook_password_verification_attempt('{"user_id":"a0000000-0000-4000-8000-000000000002","valid":true}'::jsonb)$$,'42501',null,'O app não chama o hook de login');
+reset role;
+
+-- Teste grátis e assinatura.
+select is((select status from private.billing_state('e1000000-0000-4000-8000-000000000001')),'trial','Espaço novo começa no teste grátis');
+select ok((select days_left between 6 and 7 from private.billing_state('e1000000-0000-4000-8000-000000000001')),'Teste grátis padrão de 7 dias');
+update private.space_billing set trial_ends_at=now()-interval '1 minute' where establishment_id='e1000000-0000-4000-8000-000000000001';
+set local role anon;
+select is((select count(*) from public.establishments where id='e1000000-0000-4000-8000-000000000001'),0::bigint,'Teste vencido some do catálogo');
+select is((select count(*) from public.available_slots('e2000000-0000-4000-8000-000000000001','e3000000-0000-4000-8000-000000000001',current_date+1)),0::bigint,'Teste vencido não mostra horários');
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000003',true);
+select is((public.space_billing('e1000000-0000-4000-8000-000000000001'))->>'status','trial_expired','Responsável vê o teste vencido');
+select throws_ok($$select public.save_space('e1000000-0000-4000-8000-000000000001','Bloqueado','','rls-barbearia','Cidade Teste RLS','Centro','America/Fortaleza',120)$$,'42501',null,'Teste vencido bloqueia edição');
+select throws_ok($$select public.admin_set_billing('e1000000-0000-4000-8000-000000000001','courtesy')$$,'42501',null,'Responsável não libera o próprio espaço');
+select throws_ok('select public.admin_platform_settings()','42501',null,'Configurações de cobrança são exclusivas da administração');
+select throws_ok('select * from private.space_billing','42501',null,'Dados de cobrança não são acessíveis pela API');
+reset role;
+insert into private.platform_admins(user_id) values ('a0000000-0000-4000-8000-000000000005') on conflict do nothing;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000005',true);
+select lives_ok($$select public.admin_set_billing('e1000000-0000-4000-8000-000000000001','register_payment')$$,'Administração registra pagamento');
+select is((select status from public.admin_billing_list('Barbearia Estilo') where id='e1000000-0000-4000-8000-000000000001'),'active','Pagamento libera o espaço');
+select lives_ok($$select public.admin_set_billing('e1000000-0000-4000-8000-000000000001','suspend',null,null,'Teste')$$,'Administração suspende');
+select is((select blocked from public.admin_billing_list('Barbearia Estilo') where id='e1000000-0000-4000-8000-000000000001'),true,'Suspensão bloqueia o espaço');
+select throws_ok($$select public.admin_save_platform_settings(7,3,'Plano',4990,30,'cpf','123','Zelupia','Cidade','','')$$,'22023',null,'Chave PIX inválida é recusada');
+select lives_ok($$select public.admin_save_platform_settings(7,3,'Plano',4990,30,'email','pix@zelupia.com','Zelupia','Cidade','','')$$,'Chave PIX válida é salva');
+reset role;
+delete from private.platform_admins where user_id='a0000000-0000-4000-8000-000000000005';
 select * from finish();
 rollback;
