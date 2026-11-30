@@ -102,7 +102,7 @@ export function BookingPanel({
         p_key: requestKey.current,
         p_expected_price: service.price_cents,
         p_expected_duration: service.duration_minutes + service.buffer_minutes,
-        p_payment_method: method || null,
+        p_payment_method: method || undefined,
       });
       if (result.error) throw result.error;
       setBookingId(result.data);

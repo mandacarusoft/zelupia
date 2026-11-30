@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { dockerExecSync, localDatabaseContainer } from './lib/local-docker.mjs';
 import { readFile } from 'node:fs/promises';
 import { createClient } from '@supabase/supabase-js';
 const env = Object.fromEntries(
-  (await readFile('.env.local', 'utf8'))
+  (await readFile(process.env.LOCAL_ENV_FILE || '.env.local', 'utf8'))
     .split(/\r?\n/)
     .filter((line) => line.includes('='))
     .map((line) => {
@@ -16,6 +16,8 @@ assert.equal(new URL(env.VITE_SUPABASE_URL).hostname, '127.0.0.1');
 const client = createClient(env.VITE_SUPABASE_URL, env.VITE_SUPABASE_PUBLISHABLE_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
+const mailUrl = process.env.LOCAL_MAIL_URL || 'http://127.0.0.1:55435';
+assert.ok(['localhost', '127.0.0.1'].includes(new URL(mailUrl).hostname));
 const email = `zelupia-recovery-${randomUUID()}@example.test`;
 const password = `Z!${randomBytes(20).toString('hex')}`;
 let userId;
@@ -28,15 +30,13 @@ try {
   const sent = await client.auth.resetPasswordForEmail(email, { redirectTo: 'http://127.0.0.1:5173/redefinir-senha' });
   assert.equal(sent.error, null);
   for (let attempt = 0; attempt < 20; attempt++) {
-    const search = await (
-      await fetch(`http://127.0.0.1:54324/api/v1/search?query=${encodeURIComponent(`to:${email}`)}`)
-    ).json();
+    const search = await (await fetch(`${mailUrl}/api/v1/search?query=${encodeURIComponent(`to:${email}`)}`)).json();
     mailId = search.messages?.[0]?.ID;
     if (mailId) break;
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
   assert.ok(mailId, 'E-mail de recuperação capturado somente no Mailpit local');
-  const mail = await (await fetch(`http://127.0.0.1:54324/api/v1/message/${mailId}`)).json();
+  const mail = await (await fetch(`${mailUrl}/api/v1/message/${mailId}`)).json();
   const links = [...mail.HTML.matchAll(/href="([^"]+)"/g)].map((match) => match[1].replaceAll('&amp;', '&'));
   const verify = links.find((value) => value.includes('/auth/v1/verify'));
   assert.ok(verify);
@@ -63,7 +63,7 @@ try {
 } finally {
   if (mailId) {
     assert.ok(typeof mailId === 'string' && mailId.length > 0);
-    const response = await fetch('http://127.0.0.1:54324/api/v1/messages', {
+    const response = await fetch(`${mailUrl}/api/v1/messages`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ IDs: [mailId] }),
@@ -72,25 +72,8 @@ try {
   }
   if (userId) {
     assert.match(userId, /^[0-9a-f-]{36}$/);
-    execFileSync(
-      'wsl',
-      [
-        '-d',
-        'Ubuntu-24.04',
-        '--',
-        'docker',
-        'exec',
-        '-i',
-        'supabase_db_zelupia',
-        'psql',
-        '-U',
-        'postgres',
-        '-d',
-        'postgres',
-        '-v',
-        'ON_ERROR_STOP=1',
-        '-q',
-      ],
+    dockerExecSync(
+      ['exec', '-i', localDatabaseContainer, 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q'],
       {
         input: `delete from auth.users where id='${userId}'::uuid and email like 'zelupia-recovery-%@example.test';`,
         stdio: ['pipe', 'pipe', 'pipe'],

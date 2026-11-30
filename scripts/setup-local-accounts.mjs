@@ -1,10 +1,10 @@
 import { createClient } from '@supabase/supabase-js';
 import { randomBytes } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { dockerExecSync, localDatabaseContainer } from './lib/local-docker.mjs';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 
 const env = Object.fromEntries(
-  (await readFile('.env.local', 'utf8'))
+  (await readFile(process.env.LOCAL_ENV_FILE || '.env.local', 'utf8'))
     .split(/\r?\n/)
     .filter((line) => line.includes('='))
     .map((line) => {
@@ -43,25 +43,8 @@ try {
   await writeFile('.tools/accounts.local.json', JSON.stringify(accounts, null, 2));
 }
 const sql = (query) =>
-  execFileSync(
-    'wsl',
-    [
-      '-d',
-      'Ubuntu-24.04',
-      '--',
-      'docker',
-      'exec',
-      '-i',
-      'supabase_db_zelupia',
-      'psql',
-      '-U',
-      'postgres',
-      '-d',
-      'postgres',
-      '-v',
-      'ON_ERROR_STOP=1',
-      '-q',
-    ],
+  dockerExecSync(
+    ['exec', '-i', localDatabaseContainer, 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q'],
     { input: query, stdio: ['pipe', 'pipe', 'pipe'] },
   );
 for (const account of accounts) {

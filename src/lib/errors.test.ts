@@ -4,7 +4,7 @@ import { friendlyError } from './errors';
 describe('Mensagens de erro amigáveis', () => {
   it('traduz falhas conhecidas do Supabase', () => {
     expect(friendlyError({ message: 'Invalid login credentials' })).toBe('E-mail ou senha incorretos.');
-    expect(friendlyError(new TypeError('Failed to fetch'))).toMatch(/Sem conexão/);
+    expect(friendlyError(new TypeError('Failed to fetch'))).toMatch(/conectar ao serviço/);
     expect(friendlyError({ message: 'conflicting key value violates exclusion constraint' })).toMatch(/sobrepõe/);
     expect(friendlyError({ message: 'duplicate key value violates unique constraint' })).toBe(
       'Esse registro já existe.',
@@ -21,9 +21,9 @@ describe('Mensagens de erro amigáveis', () => {
 });
 
 describe('banco desatualizado', () => {
-  it('orienta a rodar as migrations', () => {
+  it('orienta procurar suporte sem expor comandos internos', () => {
     expect(friendlyError({ message: 'Could not find the function public.x(p) in the schema cache' })).toContain(
-      'db:migrate',
+      'suporte',
     );
   });
 });

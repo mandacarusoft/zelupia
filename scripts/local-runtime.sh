@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-cli=.tools/supabase
+cli=node_modules/.bin/supabase
 network=zelupia-local
 case "${1:-}" in
   start)
@@ -9,7 +9,7 @@ case "${1:-}" in
       docker network create -o com.docker.network.bridge.host_binding_ipv4=127.0.0.1 "$network" >/dev/null
     fi
     "$cli" start --network-id "$network" 2>&1 | python3 scripts/runtime-env.py sanitize
-    echo 'Supabase local iniciado. Studio: http://127.0.0.1:54323'
+    echo 'Supabase local iniciado. Studio: http://127.0.0.1:55434'
     ;;
   stop) "$cli" stop ;;
   status) docker ps --filter name=supabase_ --format '{{.Names}}: {{.Status}} | {{.Ports}}' ;;

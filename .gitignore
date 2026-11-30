@@ -2,6 +2,7 @@ node_modules/
 dist/
 .env*
 !.env.example
+!.env.production.example
 *.tsbuildinfo
 .vercel/
 coverage/
@@ -10,3 +11,5 @@ coverage/
 supabase/.temp/
 supabase/.branches/
 supabase/backups/
+playwright-report/
+test-results/
