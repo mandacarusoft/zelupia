@@ -211,8 +211,16 @@ isOneToOne: false
               "admin_note": string,"blocked": boolean,"city": string,"created_at": string,"days_left": number | null,"ends_at": string | null,"id": string,"last_payment_at": string | null,"name": string,"owner_email": string | null,"owner_name": string | null,"paid_until": string | null,"plan_status": string,"review_status": string,"status": string,"total_count": number,"trial_ends_at": string | null
             }[]
                            },
+"admin_payment_spaces":
+{ Args: { "p_allowed"?: string,"p_limit"?: number,"p_offset"?: number,"p_query"?: string }; Returns: {
+              "allowed": boolean,"allowed_at": string | null,"city": string,"configured": boolean,"enabled": boolean,"id": string,"name": string,"owner_email": string | null,"owner_name": string | null,"total_count": number
+            }[]
+                           },
 "admin_platform_settings":
 { Args: Record<PropertyKey, never>; Returns: Json
+                           },
+"admin_set_payments_allowed":
+{ Args: { "p_allowed": boolean,"p_space": string }; Returns: undefined
                            },
 "admin_save_platform_settings":
 { Args: { "p_grace_days": number,"p_instructions": string,"p_period_days": number,"p_pix_city": string,"p_pix_holder": string,"p_pix_key": string,"p_pix_key_type": string,"p_plan_name": string,"p_price_cents": number,"p_support": string,"p_trial_days": number }; Returns: undefined
@@ -342,6 +350,9 @@ isOneToOne: false
                            },
 "space_billing":
 { Args: { "p_space": string }; Returns: Json
+                           },
+"space_payments_allowed":
+{ Args: { "p_space": string }; Returns: boolean
                            },
 "space_payment_settings":
 { Args: { "p_space": string }; Returns: Json

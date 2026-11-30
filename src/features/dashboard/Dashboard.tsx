@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, NavLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   ArrowLeft,
@@ -34,6 +34,7 @@ import { PaymentSettingsPage } from '../payments/PaymentSettingsPage';
 import { AppointmentsList } from '../booking/AppointmentsList';
 import { BlockForm } from './BlockForm';
 import { AdminBilling } from './AdminBilling';
+import { AdminPayments } from './AdminPayments';
 import { BillingBanner } from '../billing/BillingBanner';
 import { SubscriptionPage } from '../billing/SubscriptionPage';
 import { useSpaceBilling } from '../billing/useSpaceBilling';
@@ -43,6 +44,7 @@ const adminItems = [
   ['', 'Visão geral', LayoutDashboard],
   ['espacos', 'Espaços', Building2],
   ['assinaturas', 'Assinaturas', CreditCard],
+  ['pagamentos', 'Pagamentos dos clientes', Wallet],
   ['clientes', 'Clientes', Users],
   ['agenda', 'Agendamentos', CalendarDays],
   ['categorias', 'Categorias', Tags],
@@ -53,6 +55,7 @@ const personalItems: NavItem[] = [
   ['minha-agenda', 'Minha agenda', CalendarCheck],
   ['meus-horarios', 'Meus horários', Clock3],
 ];
+const ALL_SPACES = 'todos';
 const staffItems: NavItem[] = [['', 'Visão geral', LayoutDashboard], ...personalItems];
 const spaceItems = [
   ['', 'Visão geral', LayoutDashboard],
@@ -146,12 +149,38 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
   const isOwner = admin || isAdmin || permission === 'owner';
   const myProfessional = work.data?.find((item) => item.establishment_id === selected)?.professional_id ?? null;
   // No painel, quem atende aparece com a foto cadastrada em Profissionais (a foto do perfil de cliente é separada).
-  const myPhoto = publicImageUrl(work.data?.find((item) => item.establishment_id === selected)?.professional_photo);
-  const items: NavItem[] = admin
+  const myPhoto = publicImageUrl(
+    (
+      work.data?.find((item) => item.establishment_id === selected) ??
+      work.data?.find((item) => item.professional_photo)
+    )?.professional_photo,
+  );
+  // Quem atende em mais de um espaço pode ver a agenda de todos juntos ("Todos os meus espaços").
+  const myLinks = (work.data ?? []).filter((item) => item.professional_id);
+  const canSeeAll = !admin && new Set(myLinks.map((item) => item.establishment_id)).size >= 2;
+  const allMine = canSeeAll && selected === ALL_SPACES;
+  // Em "Todos os meus espaços" o menu continua completo; os demais itens abrem o primeiro espaço.
+  const fallbackSpace = myLinks[0]?.establishment_id ?? '';
+  const fallbackOwner =
+    isAdmin || memberships.find((item) => item.establishment_id === fallbackSpace)?.permission === 'owner';
+  // PIX dos clientes só aparece para o dono quando a administração liberou o espaço.
+  const menuSpace = allMine ? fallbackSpace : selected;
+  const paymentsAllowed = useRemote(`payments-allowed:${auth.session?.user.id}:${menuSpace}`, async (signal) => {
+    if (admin || !menuSpace || menuSpace === ALL_SPACES) return false;
+    const result = await requireSupabase().rpc('space_payments_allowed', { p_space: menuSpace }).abortSignal(signal);
+    if (result.error) return false;
+    return Boolean(result.data);
+  });
+  const allItems: NavItem[] = admin
     ? [...adminItems]
-    : isOwner
-      ? [...spaceItems, ...(myProfessional ? personalItems : [])]
-      : staffItems;
+    : allMine
+      ? fallbackOwner
+        ? [...spaceItems, ...personalItems]
+        : staffItems
+      : isOwner
+        ? [...spaceItems, ...(myProfessional ? personalItems : [])]
+        : staffItems;
+  const items = allItems.filter(([path]) => admin || path !== 'cobranca' || paymentsAllowed.data === true);
   const billing = useSpaceBilling(admin || !isOwner ? undefined : space?.id, auth.session?.user.id);
   // Teste/assinatura vencidos: painel só para consulta (a administração continua editando).
   const billingBlocked = Boolean(billing.data?.blocked) && !isAdmin;
@@ -174,6 +203,8 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
         <AdminSpaces />
       ) : section === 'assinaturas' ? (
         <AdminBilling />
+      ) : section === 'pagamentos' ? (
+        <AdminPayments />
       ) : section === 'clientes' ? (
         <AdminCustomers />
       ) : section === 'agenda' ? (
@@ -187,7 +218,15 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
           Página não encontrada. <Link to={base}>Voltar à visão geral</Link>
         </div>
       );
-  } else if (spaces.loading || spaces.error)
+  } else if (allMine)
+    // "Todos os meus espaços" só tem a agenda: qualquer outra seção leva direto para ela.
+    content =
+      section === 'minha-agenda' ? (
+        <AppointmentsList key="all-spaces" scope="work" canManage={false} />
+      ) : (
+        <Navigate to={`/painel/minha-agenda?espaco=${ALL_SPACES}`} replace />
+      );
+  else if (spaces.loading || spaces.error)
     content = <RemoteState loading={spaces.loading} error={spaces.error} retry={spaces.reload} />;
   else if (!space)
     content = (
@@ -251,7 +290,11 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
       ) : section === 'configuracoes' ? (
         <SettingsPage space={space} canManage={canManage} saved={spaces.reload} />
       ) : section === 'cobranca' ? (
-        <PaymentSettingsPage spaceId={space.id} canManage={canManage} />
+        paymentsAllowed.data === true ? (
+          <PaymentSettingsPage spaceId={space.id} canManage={canManage} />
+        ) : paymentsAllowed.loading ? null : (
+          <div className="dashboard-empty">O pagamento pelo PIX ainda não está disponível para este espaço.</div>
+        )
       ) : section === 'assinatura' ? (
         <SubscriptionPage billing={billing} space={space} />
       ) : section === 'acessos' ? (
@@ -281,7 +324,7 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
               key={path}
               end={!path}
               className={({ isActive }) => `dashboard-nav ${isActive ? 'active' : ''}`}
-              to={`${base}${path ? `/${path}` : ''}${!admin && selected ? `?espaco=${selected}` : ''}`}
+              to={`${base}${path ? `/${path}` : ''}${!admin && selected ? `?espaco=${allMine && path !== 'minha-agenda' ? fallbackSpace : selected}` : ''}`}
               onClick={() => setMenuOpen(false)}
             >
               <Icon size={19} />
@@ -301,17 +344,19 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
             Minha conta <UserRound size={14} />
           </Link>
         </div>
-        <Link className="dashboard-nav" to="/">
-          <ArrowLeft size={17} /> Voltar ao catálogo
-        </Link>
-        {isAdmin && !admin && (
-          <Link className="dashboard-nav" to="/admin">
-            <ShieldCheck size={17} /> Administração Zelupia
+        <div className="sidebar-bottom">
+          <Link className="dashboard-nav" to="/">
+            <ArrowLeft size={17} /> Voltar ao catálogo
           </Link>
-        )}
-        <button className="dashboard-nav logout" onClick={signOut}>
-          <LogOut size={17} /> Sair da conta
-        </button>
+          {isAdmin && !admin && (
+            <Link className="dashboard-nav" to="/admin">
+              <ShieldCheck size={17} /> Administração Zelupia
+            </Link>
+          )}
+          <button className="dashboard-nav logout" onClick={signOut}>
+            <LogOut size={17} /> Sair da conta
+          </button>
+        </div>
       </aside>
       <div className="dashboard-workspace">
         <header className="dashboard-header">
@@ -360,16 +405,26 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
               <p>
                 {admin
                   ? 'Uma visão clara de quem faz parte da Zelupia.'
-                  : space
-                    ? `Organize os próximos bons momentos no ${space.name}.`
-                    : 'Um lugar para cuidar de todos os detalhes do seu negócio.'}
+                  : allMine
+                    ? 'Seus atendimentos em todos os espaços onde você trabalha.'
+                    : space
+                      ? `Organize os próximos bons momentos no ${space.name}.`
+                      : 'Um lugar para cuidar de todos os detalhes do seu negócio.'}
               </p>
             </div>
             {!admin && spaces.data && spaces.data.length > 0 && (
               <label className="dashboard-space-select">
                 <Building2 size={18} />
                 <span className="sr-only">Selecionar espaço</span>
-                <select value={selected} onChange={(event) => setParams({ espaco: event.target.value })}>
+                <select
+                  value={selected}
+                  onChange={(event) =>
+                    event.target.value === ALL_SPACES
+                      ? navigate(`/painel/minha-agenda?espaco=${ALL_SPACES}`)
+                      : setParams({ espaco: event.target.value })
+                  }
+                >
+                  {canSeeAll && <option value={ALL_SPACES}>Todos os meus espaços</option>}
                   {spaces.data.map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.name}
