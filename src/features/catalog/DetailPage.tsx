@@ -44,7 +44,7 @@ export function DetailPage() {
         const space = await client
           .from('establishments')
           .select(
-            'id,slug,name,category_id,description,city,state_code,neighborhood,timezone,image_path,cover_path,logo_path,published,is_demo,created_at,review_status,cancellation_notice_minutes,postal_code,ibge_code,street,street_number',
+            'id,slug,name,category_id,description,city,state_code,neighborhood,timezone,image_path,cover_path,logo_path,published,is_demo,created_at,review_status,cancellation_notice_minutes,postal_code,ibge_code,street,street_number,payment_methods',
           )
           .eq('slug', id ?? '')
           .eq('published', true)
@@ -166,6 +166,7 @@ export function DetailPage() {
               professionals={details.professionals}
               timezone={details.space.timezone}
               notice={details.space.cancellation_notice_minutes}
+              paymentMethods={details.space.payment_methods}
             />
           </div>
         </>

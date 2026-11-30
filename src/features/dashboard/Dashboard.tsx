@@ -3,6 +3,7 @@ import { Link, Navigate, NavLink, useLocation, useNavigate, useSearchParams } fr
 import {
   Activity,
   ArrowLeft,
+  Banknote,
   Building2,
   CalendarCheck,
   CalendarDays,
@@ -31,6 +32,7 @@ import { AdminSpaces, AdminCustomers, AuditPage, CategoriesPage } from './Platfo
 import { ServicesPage, ProfessionalsPage, HoursPage, SettingsPage } from './SpacePages';
 import { TeamPage } from './TeamPage';
 import { PaymentSettingsPage } from '../payments/PaymentSettingsPage';
+import { PaymentMethodsPage } from '../payments/PaymentMethodsPage';
 import { AppointmentsList } from '../booking/AppointmentsList';
 import { BlockForm } from './BlockForm';
 import { AdminBilling } from './AdminBilling';
@@ -65,6 +67,7 @@ const spaceItems = [
   ['horarios', 'Horários', Clock3],
   ['acessos', 'Acessos da equipe', ShieldCheck],
   ['configuracoes', 'Meu espaço', Settings2],
+  ['formas-pagamento', 'Formas de pagamento', Banknote],
   ['cobranca', 'Cobrança', Wallet],
   ['assinatura', 'Assinatura', CreditCard],
 ] as const;
@@ -120,7 +123,7 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
       let query = requireSupabase()
         .from('establishments')
         .select(
-          'id,name,slug,review_status,published,is_demo,city,neighborhood,category_id,description,timezone,cancellation_notice_minutes,state_code,image_path,cover_path,logo_path,created_at,postal_code,ibge_code,street,street_number',
+          'id,name,slug,review_status,published,is_demo,city,neighborhood,category_id,description,timezone,cancellation_notice_minutes,state_code,image_path,cover_path,logo_path,created_at,postal_code,ibge_code,street,street_number,payment_methods',
         )
         .order('name')
         .limit(100);
@@ -131,7 +134,7 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
         const requested = await requireSupabase()
           .from('establishments')
           .select(
-            'id,name,slug,review_status,published,is_demo,city,neighborhood,category_id,description,timezone,cancellation_notice_minutes,state_code,image_path,cover_path,logo_path,created_at,postal_code,ibge_code,street,street_number',
+            'id,name,slug,review_status,published,is_demo,city,neighborhood,category_id,description,timezone,cancellation_notice_minutes,state_code,image_path,cover_path,logo_path,created_at,postal_code,ibge_code,street,street_number,payment_methods',
           )
           .eq('id', requestedSpace)
           .abortSignal(signal)
@@ -289,6 +292,8 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
         <HoursPage space={space} canManage={canManage} />
       ) : section === 'configuracoes' ? (
         <SettingsPage space={space} canManage={canManage} saved={spaces.reload} />
+      ) : section === 'formas-pagamento' ? (
+        <PaymentMethodsPage key={space.id} space={space} canManage={canManage} saved={spaces.reload} />
       ) : section === 'cobranca' ? (
         paymentsAllowed.data === true ? (
           <PaymentSettingsPage spaceId={space.id} canManage={canManage} />

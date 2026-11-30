@@ -7,7 +7,7 @@ export type Database = {
           Tables: {
             "calendar_entries": {
                   Row: {
-                    "buffer_minutes_snapshot": number | null,"cancellation_reason": string | null,"created_at": string,"customer_id": string | null,"duration_minutes_snapshot": number | null,"ends_at": string,"establishment_id": string,"id": string,"idempotency_key": string | null,"kind": string,"payment_claimed_at": string | null,"payment_confirmed_at": string | null,"payment_due_cents": number | null,"payment_status": string | null,"price_cents_snapshot": number | null,"professional_id": string,"service_id": string | null,"service_name_snapshot": string | null,"starts_at": string,"status": string
+                    "buffer_minutes_snapshot": number | null,"cancellation_reason": string | null,"created_at": string,"customer_id": string | null,"duration_minutes_snapshot": number | null,"ends_at": string,"establishment_id": string,"id": string,"idempotency_key": string | null,"kind": string,"payment_claimed_at": string | null,"payment_confirmed_at": string | null,"payment_due_cents": number | null,"payment_method": string | null,"payment_status": string | null,"price_cents_snapshot": number | null,"professional_id": string,"service_id": string | null,"service_name_snapshot": string | null,"starts_at": string,"status": string
                   }
                   ComputedFields: never
                   Insert: {
@@ -73,7 +73,7 @@ isOneToOne: false
                   ]
                 },"establishments": {
                   Row: {
-                    "cancellation_notice_minutes": number,"category_id": string,"city": string,"cover_path": string | null,"created_at": string,"description": string,"id": string,"image_path": string,"ibge_code": string | null,"is_demo": boolean,"logo_path": string | null,"name": string,"neighborhood": string,"postal_code": string | null,"published": boolean,"review_status": string,"slug": string,"state_code": string,"street": string | null,"street_number": string | null,"timezone": string
+                    "cancellation_notice_minutes": number,"category_id": string,"city": string,"cover_path": string | null,"created_at": string,"description": string,"id": string,"image_path": string,"ibge_code": string | null,"is_demo": boolean,"logo_path": string | null,"name": string,"neighborhood": string,"payment_methods": string[],"postal_code": string | null,"published": boolean,"review_status": string,"slug": string,"state_code": string,"street": string | null,"street_number": string | null,"timezone": string
                   }
                   ComputedFields: never
                   Insert: {
@@ -247,7 +247,7 @@ isOneToOne: false
 { Args: { "p_end": string,"p_professional": string,"p_start": string }; Returns: string
                            },
 "book_appointment":
-{ Args: { "p_expected_duration": number,"p_expected_price": number,"p_key": string,"p_professional": string,"p_service": string,"p_starts_at": string }; Returns: string
+{ Args: { "p_expected_duration": number,"p_expected_price": number,"p_key": string,"p_payment_method"?: string | null,"p_professional": string,"p_service": string,"p_starts_at": string }; Returns: string
                            },
 "catalog_cities":
 { Args: Record<PropertyKey, never>; Returns: {
@@ -277,7 +277,7 @@ isOneToOne: false
                            },
 "list_appointments":
 { Args: { "p_from": string,"p_limit"?: number,"p_offset"?: number,"p_scope": string,"p_professional"?: string,"p_space": string,"p_status"?: string,"p_to": string }; Returns: {
-              "customer_name": string,"customer_phone": string,"ends_at": string,"establishment_id": string,"id": string,"kind": string,"payment_claimed_at": string | null,"payment_due_cents": number | null,"payment_status": string | null,"price_cents": number,"professional_id": string,"professional_name": string,"service_id": string,"service_name": string,"space_name": string,"starts_at": string,"status": string,"timezone": string,"total_count": number
+              "customer_name": string,"customer_phone": string,"ends_at": string,"establishment_id": string,"id": string,"kind": string,"payment_claimed_at": string | null,"payment_due_cents": number | null,"payment_method": string | null,"payment_status": string | null,"price_cents": number,"professional_id": string,"professional_name": string,"service_id": string,"service_name": string,"space_name": string,"space_payment_methods": string[],"starts_at": string,"status": string,"timezone": string,"total_count": number
             }[]
                            },
 "my_work":
@@ -330,11 +330,17 @@ isOneToOne: false
               "category_id": string,"city": string,"cover_path": string,"description": string,"id": string,"image_path": string,"is_demo": boolean,"logo_path": string,"name": string,"neighborhood": string,"price_cents": number,"slug": string,"total_count": number
             }[]
                            },
+"save_payment_methods":
+{ Args: { "p_methods": string[],"p_space": string }; Returns: undefined
+                           },
 "save_space_payment_settings":
 { Args: { "p_deposit_percent": number,"p_enabled": boolean,"p_instructions": string,"p_pix_city": string,"p_pix_holder": string,"p_pix_key": string,"p_pix_key_type": string,"p_space": string,"p_whatsapp": string }; Returns: undefined
                            },
 "save_space_address":
 { Args: { "p_city": string,"p_ibge": string,"p_neighborhood": string,"p_number": string,"p_postal_code": string,"p_space": string,"p_state": string,"p_street": string }; Returns: undefined
+                           },
+"set_payment_method":
+{ Args: { "p_id": string,"p_method": string | null }; Returns: undefined
                            },
 "set_my_avatar":
 { Args: { "p_path": string }; Returns: string
