@@ -26,6 +26,7 @@ import { PaymentBox, type PayableAppointment } from '../payments/PaymentBox';
 import { useBookingPayment } from '../payments/useBookingPayment';
 import { AgendaCalendar } from './AgendaCalendar';
 import { formatPhone } from '../../lib/masks';
+import { acceptedMethods, paymentMethodLabel } from '../../lib/payment-methods';
 
 type Appointment = Database['public']['Functions']['list_appointments']['Returns'][number];
 const statusLabels: Record<string, string> = {
@@ -217,6 +218,22 @@ export function AppointmentsList({
       setBusy('');
     }
   }
+  async function changeMethod(item: Appointment, method: string) {
+    if (busy || !method || method === item.payment_method) return;
+    setBusy(item.id);
+    setError('');
+    setMessage('');
+    try {
+      const result = await requireSupabase().rpc('set_payment_method', { p_id: item.id, p_method: method });
+      if (result.error) throw result.error;
+      setMessage(`Forma de pagamento alterada para ${paymentMethodLabel(method)}.`);
+      appointments.reload();
+    } catch (cause) {
+      setError(friendlyError(cause));
+    } finally {
+      setBusy('');
+    }
+  }
   async function markPayment(item: Appointment, paid: boolean) {
     if (busy) return;
     setBusy(item.id);
@@ -396,6 +413,34 @@ export function AppointmentsList({
                     Até {displayTime(item.ends_at, item.timezone)}{' '}
                     {item.kind === 'appointment' && `· ${money(item.price_cents)}`}
                   </small>
+                  {item.kind === 'appointment' &&
+                    (scope === 'customer' &&
+                    item.status === 'confirmed' &&
+                    new Date(item.starts_at) > new Date() &&
+                    acceptedMethods(item.space_payment_methods).length ? (
+                      <label className="payment-method-change">
+                        Vou pagar com
+                        <select
+                          value={item.payment_method ?? ''}
+                          disabled={busy === item.id}
+                          onChange={(event) => void changeMethod(item, event.target.value)}
+                        >
+                          {!item.payment_method && <option value="">Escolha a forma</option>}
+                          {acceptedMethods(item.space_payment_methods).map((method) => (
+                            <option key={method} value={method}>
+                              {paymentMethodLabel(method)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : (
+                      item.payment_method && (
+                        <small className="payment-method-info">
+                          {scope === 'customer' ? 'Pagamento' : 'Cliente vai pagar com'}:{' '}
+                          <strong>{paymentMethodLabel(item.payment_method)}</strong>
+                        </small>
+                      )
+                    ))}
                   {item.payment_status && item.payment_due_cents !== null && (
                     <small>
                       PIX: {money(item.payment_due_cents)}

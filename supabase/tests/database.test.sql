@@ -304,6 +304,30 @@ set local role authenticated;
 select throws_ok($$select private.hook_password_verification_attempt('{"user_id":"a0000000-0000-4000-8000-000000000002","valid":true}'::jsonb)$$,'42501',null,'O app não chama o hook de login');
 reset role;
 
+-- Formas de pagamento no local.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000003',true);
+select throws_ok($$select public.save_payment_methods('e1000000-0000-4000-8000-000000000001','{}')$$,'22023',null,'Precisa marcar pelo menos uma forma');
+select throws_ok($$select public.save_payment_methods('e1000000-0000-4000-8000-000000000001','{boleto}')$$,'22023',null,'Forma desconhecida é recusada');
+select lives_ok($$select public.save_payment_methods('e1000000-0000-4000-8000-000000000001','{credit,cash,credit}')$$,'Dono salva as formas aceitas');
+select is((select payment_methods from public.establishments where id='e1000000-0000-4000-8000-000000000001'),'{cash,credit}'::text[],'Formas salvas sem repetição');
+select throws_ok($$select public.save_payment_methods('e1000000-0000-4000-8000-000000000002','{cash}')$$,'42501',null,'Não altera formas de outro espaço');
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000001',true);
+select throws_ok($$select public.book_appointment('e2000000-0000-4000-8000-000000000001','e3000000-0000-4000-8000-000000000001',
+  ((current_date + ((3 - extract(dow from current_date)::int + 7) % 7) + 7)::timestamp + time '15:00') at time zone 'America/Fortaleza',
+  'f0000000-0000-4000-8000-0000000000ac', 3000, 30)$$,'22023',null,'Espaço com formas configuradas exige a escolha');
+select public.book_appointment('e2000000-0000-4000-8000-000000000001','e3000000-0000-4000-8000-000000000001',
+  ((current_date + ((3 - extract(dow from current_date)::int + 7) % 7) + 7)::timestamp + time '15:00') at time zone 'America/Fortaleza',
+  'f0000000-0000-4000-8000-0000000000ad', 3000, 30, 'credit') as method_booking \gset
+select is((select payment_method from public.calendar_entries where id=:'method_booking'),'credit','Agendamento guarda a forma escolhida');
+select throws_ok(format('select public.set_payment_method(%L,%L)',:'method_booking','pix'),'22023',null,'Forma não aceita pelo espaço é recusada');
+select lives_ok(format('select public.set_payment_method(%L,%L)',:'method_booking','cash'),'Cliente troca a forma de pagamento');
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000002',true);
+select throws_ok(format('select public.set_payment_method(%L,%L)',:'method_booking','credit'),'22023',null,'Outro cliente não troca a forma');
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000003',true);
+select is((select payment_method||'|'||array_to_string(space_payment_methods,',') from public.list_appointments('space','e1000000-0000-4000-8000-000000000001',current_date,current_date+20) where id=:'method_booking'),'cash|cash,credit','Dono vê a forma escolhida na agenda');
+reset role;
+
 -- Teste grátis e assinatura.
 select is((select status from private.billing_state('e1000000-0000-4000-8000-000000000001')),'trial','Espaço novo começa no teste grátis');
 select ok((select days_left between 6 and 7 from private.billing_state('e1000000-0000-4000-8000-000000000001')),'Teste grátis padrão de 7 dias');

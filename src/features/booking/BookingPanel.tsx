@@ -13,6 +13,7 @@ import { publicImageUrl } from '../../lib/images';
 import { useBookingPayment } from '../payments/useBookingPayment';
 import { PaymentBox } from '../payments/PaymentBox';
 import { dueCents } from '../../lib/payments';
+import { acceptedMethods, paymentMethodLabel, type PaymentMethod } from '../../lib/payment-methods';
 
 type Service = Pick<
   Database['public']['Tables']['services']['Row'],
@@ -26,6 +27,7 @@ export function BookingPanel({
   professionals,
   timezone,
   notice,
+  paymentMethods = [],
 }: {
   spaceId: string;
   spaceName: string;
@@ -33,6 +35,7 @@ export function BookingPanel({
   professionals: Professional[];
   timezone: string;
   notice: number;
+  paymentMethods?: readonly string[];
 }) {
   const auth = useAuth();
   const location = useLocation();
@@ -47,6 +50,12 @@ export function BookingPanel({
   const [confirmed, setConfirmed] = useState('');
   const [bookingId, setBookingId] = useState('');
   const payment = useBookingPayment(spaceId);
+  // Formas de pagamento no local: com uma só, ela já vem marcada.
+  const methods = acceptedMethods(paymentMethods);
+  const [chosenMethod, setChosenMethod] = useState<PaymentMethod | ''>('');
+  const method =
+    methods.length === 1 ? methods[0] : methods.includes(chosenMethod as PaymentMethod) ? chosenMethod : '';
+  const [confirmedMethod, setConfirmedMethod] = useState('');
   const service = services.find((item) => item.id === serviceId);
   const assignments = useRemote(`assignments:${serviceId}`, async (signal) => {
     if (!serviceId) return [];
@@ -78,6 +87,10 @@ export function BookingPanel({
   }
   async function book() {
     if (!slot || !service || lock.current) return;
+    if (methods.length && !method) {
+      setError('Escolha como você vai pagar no atendimento.');
+      return;
+    }
     lock.current = true;
     setBusy(true);
     setError('');
@@ -89,9 +102,11 @@ export function BookingPanel({
         p_key: requestKey.current,
         p_expected_price: service.price_cents,
         p_expected_duration: service.duration_minutes + service.buffer_minutes,
+        p_payment_method: method || null,
       });
       if (result.error) throw result.error;
       setBookingId(result.data);
+      setConfirmedMethod(method);
       setConfirmed(slot);
       slots.reload();
     } catch (cause) {
@@ -110,6 +125,12 @@ export function BookingPanel({
         <p>
           {service?.name} · {displayDate(confirmed, timezone)}
         </p>
+        {confirmedMethod && (
+          <p className="booking-method-note">
+            Pagamento no atendimento: <strong>{paymentMethodLabel(confirmedMethod)}</strong>. Você pode trocar em
+            &quot;Meus agendamentos&quot;.
+          </p>
+        )}
         {payment.error ? (
           <div className="notice error" role="alert">
             Não foi possível carregar o PIX do espaço: {friendlyError(payment.error)}
@@ -262,6 +283,28 @@ export function BookingPanel({
             Cancelamento e remarcação online até {notice} minutos antes.
           </small>
         </div>
+      )}
+      {slot && service && methods.length > 0 && (
+        <fieldset className="payment-method-picker">
+          <legend>Como você vai pagar no atendimento?</legend>
+          <div className="payment-method-options">
+            {methods.map((item) => (
+              <label key={item} className={`payment-method-option${method === item ? ' selected' : ''}`}>
+                <input
+                  type="radio"
+                  name="booking-payment-method"
+                  value={item}
+                  checked={method === item}
+                  onChange={() => {
+                    setChosenMethod(item);
+                    setError('');
+                  }}
+                />
+                {paymentMethodLabel(item)}
+              </label>
+            ))}
+          </div>
+        </fieldset>
       )}
       {error && (
         <div className="notice error" role="alert">
