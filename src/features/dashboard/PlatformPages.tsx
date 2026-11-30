@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Activity, Building2, Download, Pencil, Plus, Search, X } from 'lucide-react';
 import type { Database } from '../../types/database';
@@ -8,6 +8,7 @@ import { useAuth } from '../auth/auth-context';
 import { friendlyError } from '../../lib/errors';
 import { displayDate } from '../../lib/dates';
 import { RemoteState } from '../../components/RemoteState';
+import { useDebounce } from '../../lib/useDebounce';
 
 export function Pager({ page, total, onChange }: { page: number; total: number; onChange: (page: number) => void }) {
   return (
@@ -25,14 +26,6 @@ export function Pager({ page, total, onChange }: { page: number; total: number; 
       </div>
     </div>
   );
-}
-function useDebounce(value: string) {
-  const [result, setResult] = useState(value);
-  useEffect(() => {
-    const timeout = window.setTimeout(() => setResult(value), 250);
-    return () => window.clearTimeout(timeout);
-  }, [value]);
-  return result;
 }
 function downloadCsv(rows: string[][], file: string) {
   const safe = (value: string) => `"${(/^[=+\-@\t\r]/.test(value) ? `'${value}` : value).replaceAll('"', '""')}"`;
@@ -478,6 +471,8 @@ export function CategoriesPage() {
                 defaultValue={item?.id ?? ''}
                 readOnly={Boolean(item)}
                 pattern="[a-z0-9-]+"
+                data-mask="slug"
+                data-pattern-message="Use apenas letras minúsculas sem acento, números e hífen (ex.: massagem)."
                 required
                 maxLength={80}
                 placeholder="ex.: massagem"
@@ -494,7 +489,15 @@ export function CategoriesPage() {
           </label>
           <label>
             Ordem de exibição
-            <input name="order" type="number" min={0} max={1000} defaultValue={item?.display_order ?? 0} required />
+            <input
+              name="order"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={1000}
+              defaultValue={item?.display_order ?? 0}
+              required
+            />
           </label>
           <label className="check-label">
             <input name="active" type="checkbox" defaultChecked={item?.active ?? true} /> Categoria ativa

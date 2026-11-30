@@ -83,7 +83,13 @@ export function BlockForm({ spaceId, timezone }: { spaceId: string; timezone: st
             </label>
             <label>
               Término
-              <input name="end" type="datetime-local" required />
+              <input
+                name="end"
+                type="datetime-local"
+                required
+                data-after="start"
+                data-after-message="O término precisa ser depois do início."
+              />
             </label>
           </div>
           {error && (

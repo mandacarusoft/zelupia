@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { centerCrop, validateImageFile } from './image-crop';
+import { centerCrop, validateImageFile, viewCrop } from './image-crop';
 
 describe('Fotos do espaço', () => {
   it('recorta o centro de uma foto vertical para a capa 16:9', () => {
@@ -15,5 +15,22 @@ describe('Fotos do espaço', () => {
     expect(validateImageFile(file('image/jpeg', 1000))).toBeNull();
     expect(validateImageFile(file('image/gif', 1000))).toMatch(/JPG, PNG ou WebP/);
     expect(validateImageFile(file('image/png', 16 * 1024 * 1024))).toMatch(/15 MB/);
+  });
+});
+
+describe('viewCrop', () => {
+  const source = { width: 1200, height: 800 };
+  const frame = { width: 300, height: 300 };
+  it('sem zoom e sem deslocamento recorta o centro', () => {
+    expect(viewCrop(source, frame, 1, { x: 0, y: 0 }).crop).toEqual({ x: 200, y: 0, width: 800, height: 800 });
+  });
+  it('arrastar para a direita mostra o lado esquerdo da foto', () => {
+    expect(viewCrop(source, frame, 1, { x: 9999, y: 0 }).crop.x).toBe(0);
+    expect(viewCrop(source, frame, 1, { x: -9999, y: 0 }).crop.x).toBe(400);
+  });
+  it('zoom reduz a área recortada e não deixa sobrar borda', () => {
+    const result = viewCrop(source, frame, 2, { x: 0, y: 9999 });
+    expect(result.crop.width).toBe(400);
+    expect(result.crop.y).toBe(0);
   });
 });

@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { SpaceAvatar } from '../../components/SpaceAvatar';
 import { spaceImageUrl } from '../../lib/images';
@@ -18,9 +18,19 @@ import {
 } from 'lucide-react';
 import { money } from './catalog';
 import { useCatalog } from './useCatalog';
+import { SparkMark } from '../../components/SparkMark';
 
 const categoryIcons = { barbearia: Scissors, cabelo: Sparkles, unhas: Paintbrush, sobrancelhas: Eye };
-export function CatalogPage({ city, stateCode = 'CE' }: { city: string; stateCode?: string }) {
+export function CatalogPage({
+  city,
+  stateCode = 'CE',
+  searchMode = false,
+}: {
+  city: string;
+  stateCode?: string;
+  /** Página Buscar: só busca, filtros e resultados (sem banner e destaques do Início). */
+  searchMode?: boolean;
+}) {
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [category, setCategory] = useState('');
@@ -60,26 +70,39 @@ export function CatalogPage({ city, stateCode = 'CE' }: { city: string; stateCod
   };
   return (
     <>
-      <section className="intro" aria-labelledby="home-title">
-        <div className="eyebrow">
-          <span /> UM MOMENTO PARA VOCÊ
-        </div>
-        <h1 id="home-title">
-          Seu próximo cuidado
-          <br />
-          começa{' '}
-          <span className="heading-accent">
-            aqui.
-            <Sparkles aria-hidden="true" />
-          </span>
-        </h1>
-        <p>Encontre quem cuida de você, pertinho de você.</p>
+      <section className={`intro${searchMode ? ' search-intro' : ''}`} aria-labelledby="home-title">
+        {searchMode ? (
+          <>
+            <div className="eyebrow">
+              <span /> BUSCAR
+            </div>
+            <h1 id="home-title">O que você procura hoje?</h1>
+            <p>Busque por serviço, nome do espaço ou bairro em {city}.</p>
+          </>
+        ) : (
+          <>
+            <div className="eyebrow">
+              <span /> UM MOMENTO PARA VOCÊ
+            </div>
+            <h1 id="home-title">
+              Seu próximo cuidado
+              <br />
+              começa{' '}
+              <span className="heading-accent">
+                aqui.
+                <Sparkles aria-hidden="true" />
+              </span>
+            </h1>
+            <p>Encontre quem cuida de você, pertinho de você.</p>
+          </>
+        )}
         <div className="search-box">
           <Search aria-hidden="true" size={22} />
           <input
             ref={input}
             aria-label="Buscar serviço, estabelecimento ou categoria"
             placeholder="Qual serviço você procura?"
+            maxLength={160}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -121,41 +144,43 @@ export function CatalogPage({ city, stateCode = 'CE' }: { city: string; stateCod
           );
         })}
       </section>
-      <section className="promo" aria-label="Explore os profissionais">
-        <div className="promo-content">
-          <span className="promo-label">
-            <Sparkles size={13} /> CUIDAR DE VOCÊ FAZ BEM
-          </span>
-          <h2>
-            Um tempo
-            <br />
-            só para você.
-          </h2>
-          <p>
-            Seu próximo momento de cuidado
-            <br className="desktop-break" /> está mais perto do que imagina.
-          </p>
-          <a className="mint-button" href="#estabelecimentos">
-            Encontrar meu cuidado <ArrowRight size={18} />
-          </a>
-        </div>
-        <div className="promo-image">
-          <img src="/images/cabelo.webp" alt="Ambiente de salão de beleza" fetchPriority="high" />
-          <div className="photo-note">
-            <span className="note-icon">
-              <Check size={17} />
+      {!searchMode && (
+        <section className="promo" aria-label="Explore os profissionais">
+          <div className="promo-content">
+            <span className="promo-label">
+              <Sparkles size={13} /> CUIDAR DE VOCÊ FAZ BEM
             </span>
-            <span>
-              Mais cuidado.
+            <h2>
+              Um tempo
               <br />
-              <strong>Mais você.</strong>
-            </span>
+              só para você.
+            </h2>
+            <p>
+              Seu próximo momento de cuidado
+              <br className="desktop-break" /> está mais perto do que imagina.
+            </p>
+            <a className="mint-button" href="#estabelecimentos">
+              Encontrar meu cuidado <ArrowRight size={18} />
+            </a>
           </div>
-        </div>
-        <span className="promo-decoration" aria-hidden="true">
-          ✳
-        </span>
-      </section>
+          <div className="promo-image">
+            <img src="/images/cabelo.webp" alt="Ambiente de salão de beleza" fetchPriority="high" />
+            <div className="photo-note">
+              <span className="note-icon">
+                <Check size={17} />
+              </span>
+              <span>
+                Mais cuidado.
+                <br />
+                <strong>Mais você.</strong>
+              </span>
+            </div>
+          </div>
+          <span className="promo-decoration" aria-hidden="true">
+            <SparkMark />
+          </span>
+        </section>
+      )}
       <section id="estabelecimentos" className="catalog-section" aria-labelledby="catalog-title">
         <div className="section-heading">
           <div>
@@ -234,7 +259,6 @@ export function CatalogPage({ city, stateCode = 'CE' }: { city: string; stateCod
                         <SpaceAvatar name={item.name} logoPath={item.logo_path} size="small" />
                         <h3>{item.name}</h3>
                       </span>
-                      <span className="rating">{item.is_demo ? 'Exemplo' : 'Conheça'}</span>
                     </div>
                     <p className="card-location">
                       <MapPin size={13} /> {item.neighborhood}, {item.city}
@@ -283,18 +307,20 @@ export function CatalogPage({ city, stateCode = 'CE' }: { city: string; stateCod
           </div>
         )}
       </section>
-      <aside className="care-note">
-        <span className="care-note-icon">
-          <Sparkles size={23} />
-        </span>
-        <div>
-          <strong>Pequenos cuidados. Grandes sorrisos.</strong>
-          <p>Reserve um tempo para o que faz você se sentir bem.</p>
-        </div>
-        <span className="care-note-mark" aria-hidden="true">
-          ✳
-        </span>
-      </aside>
+      {!searchMode && (
+        <aside className="care-note">
+          <span className="care-note-icon">
+            <Sparkles size={23} />
+          </span>
+          <div>
+            <strong>Pequenos cuidados. Grandes sorrisos.</strong>
+            <p>Reserve um tempo para o que faz você se sentir bem.</p>
+          </div>
+          <span className="care-note-mark" aria-hidden="true">
+            <SparkMark />
+          </span>
+        </aside>
+      )}
     </>
   );
 }

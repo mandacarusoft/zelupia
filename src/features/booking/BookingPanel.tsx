@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { CalendarDays, CheckCircle2 } from 'lucide-react';
+import { CalendarDays, CheckCircle2, UserRound } from 'lucide-react';
 import { useAuth } from '../auth/auth-context';
 import { requireSupabase } from '../../lib/supabase';
 import { useRemote } from '../../lib/useRemote';
@@ -9,18 +9,26 @@ import { friendlyError } from '../../lib/errors';
 import { addDays, displayDate, displayTime, localDay } from '../../lib/dates';
 import { money } from '../catalog/catalog';
 import type { Database } from '../../types/database';
+import { publicImageUrl } from '../../lib/images';
+import { useBookingPayment } from '../payments/useBookingPayment';
+import { PaymentBox } from '../payments/PaymentBox';
+import { dueCents } from '../../lib/payments';
 
 type Service = Pick<
   Database['public']['Tables']['services']['Row'],
   'id' | 'name' | 'price_cents' | 'duration_minutes' | 'buffer_minutes'
 >;
-type Professional = { id: string; display_name: string };
+type Professional = { id: string; display_name: string; bio?: string; photo_path?: string | null };
 export function BookingPanel({
+  spaceId,
+  spaceName,
   services,
   professionals,
   timezone,
   notice,
 }: {
+  spaceId: string;
+  spaceName: string;
   services: Service[];
   professionals: Professional[];
   timezone: string;
@@ -37,6 +45,8 @@ export function BookingPanel({
   const requestKey = useRef(crypto.randomUUID());
   const [error, setError] = useState('');
   const [confirmed, setConfirmed] = useState('');
+  const [bookingId, setBookingId] = useState('');
+  const payment = useBookingPayment(spaceId);
   const service = services.find((item) => item.id === serviceId);
   const assignments = useRemote(`assignments:${serviceId}`, async (signal) => {
     if (!serviceId) return [];
@@ -81,6 +91,7 @@ export function BookingPanel({
         p_expected_duration: service.duration_minutes + service.buffer_minutes,
       });
       if (result.error) throw result.error;
+      setBookingId(result.data);
       setConfirmed(slot);
       slots.reload();
     } catch (cause) {
@@ -95,10 +106,30 @@ export function BookingPanel({
     return (
       <section className="booking-panel booking-success" role="status">
         <CheckCircle2 size={35} />
-        <h2>Seu cuidado está agendado!</h2>
+        <h2>{payment.data && service?.price_cents ? 'Horário reservado!' : 'Seu cuidado está agendado!'}</h2>
         <p>
           {service?.name} · {displayDate(confirmed, timezone)}
         </p>
+        {payment.error ? (
+          <div className="notice error" role="alert">
+            Não foi possível carregar o PIX do espaço: {friendlyError(payment.error)}
+          </div>
+        ) : null}
+        {payment.data && service && service.price_cents > 0 && bookingId && (
+          <PaymentBox
+            info={payment.data}
+            appointment={{
+              id: bookingId,
+              service_name: service.name,
+              space_name: spaceName,
+              starts_at: confirmed,
+              timezone,
+              price_cents: service.price_cents,
+              payment_due_cents: dueCents(service.price_cents, payment.data.deposit_percent),
+              payment_claimed_at: null,
+            }}
+          />
+        )}
         <Link className="primary-button" to="/agendamentos">
           Ver meus agendamentos
         </Link>
@@ -128,26 +159,45 @@ export function BookingPanel({
             ))}
           </select>
         </label>
-        <label>
-          Profissional
-          <select
-            value={selectedProfessional}
-            onChange={(event) => {
-              setProfessionalId(event.target.value);
-              resetChoice();
-            }}
-            disabled={!eligible.length}
-          >
-            <option value="" disabled>
-              {assignments.loading ? 'Carregando…' : 'Nenhum profissional disponível'}
-            </option>
-            {eligible.map((person) => (
-              <option key={person.id} value={person.id}>
-                {person.display_name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <fieldset className="professional-picker">
+          <legend>Profissional</legend>
+          {!eligible.length && (
+            <p className="field-caption">
+              {assignments.loading ? 'Carregando profissionais…' : 'Nenhum profissional disponível para este serviço.'}
+            </p>
+          )}
+          {eligible.map((person) => {
+            const photo = publicImageUrl(person.photo_path);
+            return (
+              <label
+                key={person.id}
+                className={`professional-option${person.id === selectedProfessional ? ' selected' : ''}`}
+              >
+                <input
+                  type="radio"
+                  name="booking-professional"
+                  value={person.id}
+                  checked={person.id === selectedProfessional}
+                  onChange={() => {
+                    setProfessionalId(person.id);
+                    resetChoice();
+                  }}
+                />
+                <span className="professional-option-photo">
+                  {photo ? (
+                    <img src={photo} alt="" loading="lazy" width={56} height={56} />
+                  ) : (
+                    <UserRound size={26} aria-hidden="true" />
+                  )}
+                </span>
+                <span className="professional-option-text">
+                  <strong>{person.display_name}</strong>
+                  {person.bio && <small>{person.bio}</small>}
+                </span>
+              </label>
+            );
+          })}
+        </fieldset>
         <label>
           Data
           <input
@@ -204,7 +254,12 @@ export function BookingPanel({
             {service.buffer_minutes ? ` + ${service.buffer_minutes} min de intervalo` : ''}
           </span>
           <small>
-            Pagamento combinado diretamente com o espaço. Cancelamento e remarcação online até {notice} minutos antes.
+            {payment.data && service.price_cents > 0
+              ? payment.data.deposit_percent > 0 && payment.data.deposit_percent < 100
+                ? `Ao confirmar, você paga ${money(dueCents(service.price_cents, payment.data.deposit_percent))} (${payment.data.deposit_percent}%) pelo PIX e o restante no atendimento.`
+                : `Ao confirmar, você paga ${money(service.price_cents)} pelo PIX.`
+              : 'Pagamento combinado diretamente com o espaço.'}{' '}
+            Cancelamento e remarcação online até {notice} minutos antes.
           </small>
         </div>
       )}

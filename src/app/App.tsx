@@ -1,4 +1,4 @@
-﻿import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, Route, Routes, useLocation } from 'react-router-dom';
 import { Navigation } from '../components/Navigation';
 import { ProtectedRoute } from '../components/ProtectedRoute';
@@ -16,6 +16,12 @@ const Dashboard = lazy(() =>
 const AuthPage = lazy(() => import('../features/auth/AuthPage').then((module) => ({ default: module.AuthPage })));
 const ProfilePage = lazy(() =>
   import('../features/account/ProfilePage').then((module) => ({ default: module.ProfilePage })),
+);
+const MfaChallengePage = lazy(() =>
+  import('../features/auth/MfaChallengePage').then((module) => ({ default: module.MfaChallengePage })),
+);
+const FirstAccessPage = lazy(() =>
+  import('../features/auth/FirstAccessPage').then((module) => ({ default: module.FirstAccessPage })),
 );
 const CreateSpacePage = lazy(() =>
   import('../features/account/CreateSpacePage').then((module) => ({ default: module.CreateSpacePage })),
@@ -79,58 +85,80 @@ function Marketplace() {
   }, [location.pathname]);
 
   return (
-    <>
+    <div className="app-frame">
       <a className="skip-link" href="#conteudo">
         Pular para o conteúdo
       </a>
-      <SiteHeader city={city} cities={options} onCityChange={choose} />
-      <main id="conteudo" ref={main} tabIndex={-1} className="page-shell">
-        <div className="demo-label">
-          <span /> Ambiente local <span className="demo-separator">·</span>
-          <span className="demo-detail">Espaços de exemplo identificados no catálogo</span>
-        </div>
-        <Suspense fallback={<Loading>Carregando sua próxima experiência…</Loading>}>
-          <Routes>
-            <Route path="/" element={<CatalogPage city={city} stateCode={stateCode} />} />
-            <Route path="/buscar" element={<CatalogPage city={city} stateCode={stateCode} />} />
-            <Route path="/entrar" element={<AuthPage key="login" mode="login" />} />
-            <Route path="/cadastro" element={<AuthPage key="signup" mode="signup" />} />
-            <Route path="/recuperar-acesso" element={<AuthPage key="forgot" mode="forgot" />} />
-            <Route path="/redefinir-senha" element={<AuthPage key="reset" mode="reset" />} />
-            <Route
-              path="/agendamentos"
-              element={
-                <ProtectedRoute>
-                  <AppointmentsPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/perfil"
-              element={
-                <ProtectedRoute>
-                  <ProfilePage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/cadastrar-espaco"
-              element={
-                <ProtectedRoute>
-                  <CreateSpacePage />
-                </ProtectedRoute>
-              }
-            />
-            <Route path="/espacos/:id" element={<DetailPage />} />
-            <Route path="/termos" element={<TermsPage />} />
-            <Route path="/privacidade" element={<PrivacyPage />} />
-            <Route path="*" element={<NotFound />} />
-          </Routes>
-        </Suspense>
-        <SiteFooter isAdmin={auth.access.some((item) => item.is_admin)} />
-      </main>
+      {/* No celular, só esta área rola; o menu de baixo fica parado fora dela. */}
+      <div className="app-scroll" data-app-scroll>
+        <SiteHeader city={city} cities={options} onCityChange={choose} />
+        <main id="conteudo" ref={main} tabIndex={-1} className="page-shell">
+          <div className="demo-label">
+            <span /> Ambiente local <span className="demo-separator">·</span>
+            <span className="demo-detail">Espaços de exemplo identificados no catálogo</span>
+          </div>
+          <Suspense fallback={<Loading>Carregando sua próxima experiência…</Loading>}>
+            <Routes>
+              <Route path="/" element={<CatalogPage key="inicio" city={city} stateCode={stateCode} />} />
+              <Route
+                path="/buscar"
+                element={<CatalogPage key="buscar" city={city} stateCode={stateCode} searchMode />}
+              />
+              <Route path="/entrar" element={<AuthPage key="login" mode="login" />} />
+              <Route path="/cadastro" element={<AuthPage key="signup" mode="signup" />} />
+              <Route path="/recuperar-acesso" element={<AuthPage key="forgot" mode="forgot" />} />
+              <Route path="/redefinir-senha" element={<AuthPage key="reset" mode="reset" />} />
+              <Route
+                path="/agendamentos"
+                element={
+                  <ProtectedRoute>
+                    <AppointmentsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/perfil"
+                element={
+                  <ProtectedRoute>
+                    <ProfilePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/cadastrar-espaco"
+                element={
+                  <ProtectedRoute>
+                    <CreateSpacePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/verificacao"
+                element={
+                  <ProtectedRoute>
+                    <MfaChallengePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/primeiro-acesso"
+                element={
+                  <ProtectedRoute>
+                    <FirstAccessPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route path="/espacos/:id" element={<DetailPage />} />
+              <Route path="/termos" element={<TermsPage />} />
+              <Route path="/privacidade" element={<PrivacyPage />} />
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </Suspense>
+          <SiteFooter isAdmin={auth.access.some((item) => item.is_admin)} />
+        </main>
+      </div>
       <Navigation />
-    </>
+    </div>
   );
 }
 
@@ -144,6 +172,7 @@ export function App() {
   const location = useLocation();
   useEffect(() => {
     window.scrollTo({ top: 0 });
+    document.querySelector('[data-app-scroll]')?.scrollTo({ top: 0 });
     document.title = `${pageTitle(location.pathname)} · Zelupia`;
   }, [location.pathname]);
 

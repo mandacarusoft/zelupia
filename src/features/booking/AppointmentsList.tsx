@@ -1,6 +1,18 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarDays, CalendarClock, Check, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import {
+  CalendarDays,
+  CalendarClock,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  List,
+  CalendarRange,
+  MessageCircle,
+  QrCode,
+  RefreshCw,
+  X,
+} from 'lucide-react';
 import type { Database } from '../../types/database';
 import { requireSupabase } from '../../lib/supabase';
 import { useAuth } from '../auth/auth-context';
@@ -9,6 +21,11 @@ import { addDays, displayDate, displayTime, localDay } from '../../lib/dates';
 import { friendlyError } from '../../lib/errors';
 import { money } from '../catalog/catalog';
 import { RemoteState } from '../../components/RemoteState';
+import { whatsappLink } from '../../lib/whatsapp';
+import { PaymentBox, type PayableAppointment } from '../payments/PaymentBox';
+import { useBookingPayment } from '../payments/useBookingPayment';
+import { AgendaCalendar } from './AgendaCalendar';
+import { formatPhone } from '../../lib/masks';
 
 type Appointment = Database['public']['Functions']['list_appointments']['Returns'][number];
 const statusLabels: Record<string, string> = {
@@ -123,10 +140,13 @@ export function AppointmentsList({
   scope,
   spaceId = null,
   canManage = false,
+  professionalId = null,
 }: {
-  scope: 'admin' | 'space' | 'customer';
+  scope: 'admin' | 'space' | 'customer' | 'work';
   spaceId?: string | null;
   canManage?: boolean;
+  /** Mostra só a agenda deste profissional ("Minha agenda"). */
+  professionalId?: string | null;
 }) {
   const auth = useAuth();
   const [from, setFrom] = useState(addDays(localDay(), -30));
@@ -138,8 +158,26 @@ export function AppointmentsList({
   const [message, setMessage] = useState('');
   const [confirmCancel, setConfirmCancel] = useState('');
   const [reschedule, setReschedule] = useState('');
+  const [paying, setPaying] = useState('');
+  const [calendarRevision, setCalendarRevision] = useState(0);
+  // Lista ou calendário do mês; a escolha fica lembrada neste aparelho.
+  const [view, setView] = useState<'list' | 'calendar'>(() => {
+    try {
+      return window.localStorage.getItem('zelupia:agenda-view') === 'calendar' ? 'calendar' : 'list';
+    } catch {
+      return 'list';
+    }
+  });
+  function chooseView(next: 'list' | 'calendar') {
+    setView(next);
+    try {
+      window.localStorage.setItem('zelupia:agenda-view', next);
+    } catch {
+      // armazenamento indisponível
+    }
+  }
   const appointments = useRemote(
-    `agenda:${auth.session?.user.id}:${scope}:${spaceId}:${from}:${to}:${status}:${page}`,
+    `agenda:${auth.session?.user.id}:${scope}:${spaceId}:${professionalId}:${from}:${to}:${status}:${page}`,
     async (signal) => {
       const result = await requireSupabase()
         .rpc('list_appointments', {
@@ -150,6 +188,7 @@ export function AppointmentsList({
           p_status: status,
           p_limit: 20,
           p_offset: page * 20,
+          ...(professionalId ? { p_professional: professionalId } : {}),
         })
         .abortSignal(signal);
       if (result.error) throw result.error;
@@ -178,33 +217,55 @@ export function AppointmentsList({
       setBusy('');
     }
   }
+  async function markPayment(item: Appointment, paid: boolean) {
+    if (busy) return;
+    setBusy(item.id);
+    setError('');
+    setMessage('');
+    try {
+      const result = await requireSupabase().rpc('mark_payment', { p_id: item.id, p_paid: paid });
+      if (result.error) throw result.error;
+      setMessage(paid ? `PIX de ${item.customer_name} confirmado.` : 'Pagamento voltou para pendente.');
+      appointments.reload();
+    } catch (cause) {
+      setError(friendlyError(cause));
+    } finally {
+      setBusy('');
+    }
+  }
   return (
     <section className="appointments-section">
       <div className="table-toolbar">
-        <label>
-          De
-          <input
-            aria-label="Agendamentos a partir de"
-            type="date"
-            value={from}
-            onChange={(event) => {
-              setFrom(event.target.value);
-              setPage(0);
-            }}
-          />
-        </label>
-        <label>
-          Até
-          <input
-            aria-label="Agendamentos até"
-            type="date"
-            value={to}
-            onChange={(event) => {
-              setTo(event.target.value);
-              setPage(0);
-            }}
-          />
-        </label>
+        {view === 'list' && (
+          <>
+            <label>
+              De
+              <input
+                aria-label="Agendamentos a partir de"
+                type="date"
+                value={from}
+                max={to || undefined}
+                onChange={(event) => {
+                  setFrom(event.target.value);
+                  setPage(0);
+                }}
+              />
+            </label>
+            <label>
+              Até
+              <input
+                aria-label="Agendamentos até"
+                type="date"
+                value={to}
+                min={from || undefined}
+                onChange={(event) => {
+                  setTo(event.target.value);
+                  setPage(0);
+                }}
+              />
+            </label>
+          </>
+        )}
         <label>
           Situação
           <select
@@ -218,138 +279,247 @@ export function AppointmentsList({
             <option value="confirmed">Confirmados</option>
             <option value="completed">Concluídos</option>
             <option value="cancelled">Cancelados</option>
+            <option value="payment_pending">Pagamento pendente</option>
           </select>
         </label>
-        <button className="secondary-button" onClick={appointments.reload}>
-          Atualizar
+        <button
+          className="secondary-button refresh-button"
+          onClick={() => {
+            appointments.reload();
+            setCalendarRevision((value) => value + 1);
+          }}
+          disabled={appointments.loading}
+        >
+          <RefreshCw size={16} className={appointments.loading ? 'spin' : ''} /> Atualizar
         </button>
+        <div className="view-toggle" role="group" aria-label="Forma de exibir a agenda">
+          <button type="button" aria-pressed={view === 'list'} onClick={() => chooseView('list')}>
+            <List size={16} /> Lista
+          </button>
+          <button type="button" aria-pressed={view === 'calendar'} onClick={() => chooseView('calendar')}>
+            <CalendarRange size={16} /> Calendário
+          </button>
+        </div>
       </div>
-      {error && (
-        <div className="notice error" role="alert">
-          {error}
-        </div>
-      )}
-      {message && (
-        <div className="notice success" role="status">
-          {message}
-        </div>
-      )}
-      <RemoteState loading={appointments.loading} error={appointments.error} retry={appointments.reload} />
-      {appointments.data && !appointments.data.length && (
-        <div className="dashboard-empty">
-          <CalendarDays size={35} />
-          <h3>Nenhum atendimento neste período.</h3>
-          <p>
-            {scope === 'customer'
-              ? 'Seu próximo momento de cuidado está esperando por você.'
-              : 'Os atendimentos aparecerão aqui conforme forem agendados.'}
-          </p>
-          {scope === 'customer' && (
-            <Link className="primary-button" to="/buscar">
-              Encontrar um serviço
-            </Link>
-          )}
-        </div>
-      )}
-      <div className="appointment-cards">
-        {appointments.data?.map((item) => (
-          <article className="appointment-card" key={item.id}>
-            <div className="appointment-date">
-              <CalendarDays size={20} />
-              <strong>{displayDate(item.starts_at, item.timezone)}</strong>
-              <small>{item.timezone}</small>
+      {view === 'calendar' ? (
+        <AgendaCalendar
+          revision={calendarRevision}
+          scope={scope}
+          spaceId={spaceId}
+          professionalId={professionalId}
+          status={status}
+          showSpace={scope !== 'space'}
+        />
+      ) : (
+        <>
+          {error && (
+            <div className="notice error" role="alert">
+              {error}
             </div>
-            <div className="appointment-detail">
-              <div className="inline-heading">
-                <h3>{item.kind === 'block' ? 'Bloqueio de agenda' : item.service_name}</h3>
-                <span className={`status-badge ${item.status}`}>{statusLabels[item.status]}</span>
-              </div>
+          )}
+          {message && (
+            <div className="notice success" role="status">
+              {message}
+            </div>
+          )}
+          <RemoteState loading={appointments.loading} error={appointments.error} retry={appointments.reload} />
+          {appointments.data && !appointments.data.length && (
+            <div className="dashboard-empty">
+              <CalendarDays size={35} />
+              <h3>Nenhum atendimento neste período.</h3>
               <p>
-                {item.space_name} · {item.professional_name}
+                {scope === 'customer'
+                  ? 'Seu próximo momento de cuidado está esperando por você.'
+                  : 'Os atendimentos aparecerão aqui conforme forem agendados.'}
               </p>
-              {scope !== 'customer' && item.kind === 'appointment' && (
-                <p>
-                  Cliente: <strong>{item.customer_name}</strong>
-                  {item.customer_phone ? ` · ${item.customer_phone}` : ''}
-                </p>
+              {scope === 'customer' && (
+                <Link className="primary-button" to="/buscar">
+                  Encontrar um serviço
+                </Link>
               )}
-              <small>
-                Até {displayTime(item.ends_at, item.timezone)}{' '}
-                {item.kind === 'appointment' && `· ${money(item.price_cents)}`}
-              </small>
-              <div className="row-actions">
-                {item.status === 'confirmed' && (canManage || scope === 'customer') && (
-                  <>
-                    {item.kind === 'appointment' && new Date(item.starts_at) > new Date() && (
-                      <button
-                        className="text-button"
-                        onClick={() => setReschedule(reschedule === item.id ? '' : item.id)}
-                      >
-                        <CalendarClock size={14} /> Remarcar
+            </div>
+          )}
+          <div className="appointment-cards">
+            {appointments.data?.map((item) => (
+              <article className="appointment-card" key={item.id}>
+                <div className="appointment-date">
+                  <CalendarDays size={20} />
+                  <strong>{displayDate(item.starts_at, item.timezone)}</strong>
+                  <small>{item.timezone}</small>
+                </div>
+                <div className="appointment-detail">
+                  <div className="inline-heading">
+                    <h3>{item.kind === 'block' ? 'Bloqueio de agenda' : item.service_name}</h3>
+                    <span className="badge-row">
+                      <span className={`status-badge ${item.status}`}>{statusLabels[item.status]}</span>
+                      {item.status !== 'cancelled' && item.payment_status === 'pending' && (
+                        <span className="status-badge pending">
+                          {item.payment_claimed_at ? 'Cliente informou o PIX' : 'Aguardando pagamento'}
+                        </span>
+                      )}
+                      {item.payment_status === 'paid' && <span className="status-badge approved">PIX pago</span>}
+                    </span>
+                  </div>
+                  <p>
+                    {item.space_name} · {item.professional_name}
+                  </p>
+                  {scope !== 'customer' && item.kind === 'appointment' && (
+                    <p className="appointment-customer">
+                      Cliente: <strong>{item.customer_name}</strong>
+                      {item.customer_phone && (
+                        <>
+                          {' · '}
+                          <a href={`tel:${item.customer_phone.replace(/[^\d+]/g, '')}`}>
+                            {formatPhone(item.customer_phone)}
+                          </a>
+                        </>
+                      )}
+                      {whatsappLink(item.customer_phone) && (
+                        <a
+                          className="whatsapp-link"
+                          href={
+                            whatsappLink(
+                              item.customer_phone,
+                              `Olá, ${item.customer_name}! Aqui é do ${item.space_name}, sobre seu horário de ${item.service_name} em ${displayDate(item.starts_at, item.timezone)}.`,
+                            )!
+                          }
+                          target="_blank"
+                          rel="noreferrer"
+                          aria-label={`Chamar ${item.customer_name} no WhatsApp`}
+                        >
+                          <MessageCircle size={15} /> WhatsApp
+                        </a>
+                      )}
+                    </p>
+                  )}
+                  <small>
+                    Até {displayTime(item.ends_at, item.timezone)}{' '}
+                    {item.kind === 'appointment' && `· ${money(item.price_cents)}`}
+                  </small>
+                  {item.payment_status && item.payment_due_cents !== null && (
+                    <small>
+                      PIX: {money(item.payment_due_cents)}
+                      {item.payment_due_cents < item.price_cents
+                        ? ` de sinal · restante ${money(item.price_cents - item.payment_due_cents)} no atendimento`
+                        : ' (valor total)'}
+                    </small>
+                  )}
+                  <div className="row-actions">
+                    {scope === 'customer' && item.status === 'confirmed' && item.payment_status === 'pending' && (
+                      <button className="text-button" onClick={() => setPaying(paying === item.id ? '' : item.id)}>
+                        <QrCode size={14} /> {paying === item.id ? 'Fechar PIX' : 'Pagar com PIX'}
                       </button>
                     )}
-                    <button
-                      className="text-button danger-text"
-                      disabled={Boolean(busy)}
-                      onClick={() => setConfirmCancel(confirmCancel === item.id ? '' : item.id)}
-                    >
-                      <X size={14} />
-                      {item.kind === 'block' ? 'Remover bloqueio' : 'Cancelar'}
-                    </button>
-                    {canManage && item.kind === 'appointment' && new Date(item.ends_at) <= new Date() && (
+                    {scope !== 'customer' &&
+                      canManage &&
+                      item.status !== 'cancelled' &&
+                      item.payment_status === 'pending' && (
+                        <button
+                          className="secondary-button small"
+                          disabled={Boolean(busy)}
+                          onClick={() => void markPayment(item, true)}
+                        >
+                          <Check size={14} /> Marcar como pago
+                        </button>
+                      )}
+                    {scope !== 'customer' && canManage && item.payment_status === 'paid' && (
                       <button
                         className="text-button"
                         disabled={Boolean(busy)}
-                        onClick={() => void change(item, 'completed')}
+                        onClick={() => void markPayment(item, false)}
                       >
-                        <Check size={14} /> Concluir atendimento
+                        Desfazer pagamento
                       </button>
                     )}
-                  </>
-                )}
-              </div>
-              {confirmCancel === item.id && (
-                <div className="inline-confirm">
-                  <span>Confirmar {item.kind === 'block' ? 'remoção do bloqueio' : 'cancelamento'}?</span>
-                  <button
-                    className="danger-button"
-                    disabled={Boolean(busy)}
-                    onClick={() => void change(item, 'cancelled')}
-                  >
-                    {busy === item.id ? 'Aguarde…' : 'Sim, confirmar'}
-                  </button>
-                  <button className="text-button" onClick={() => setConfirmCancel('')}>
-                    Voltar
-                  </button>
+                    {item.status === 'confirmed' && (canManage || scope === 'customer') && (
+                      <>
+                        {item.kind === 'appointment' && new Date(item.starts_at) > new Date() && (
+                          <button
+                            className="text-button"
+                            onClick={() => setReschedule(reschedule === item.id ? '' : item.id)}
+                          >
+                            <CalendarClock size={14} /> Remarcar
+                          </button>
+                        )}
+                        <button
+                          className="text-button danger-text"
+                          disabled={Boolean(busy)}
+                          onClick={() => setConfirmCancel(confirmCancel === item.id ? '' : item.id)}
+                        >
+                          <X size={14} />
+                          {item.kind === 'block' ? 'Remover bloqueio' : 'Cancelar'}
+                        </button>
+                        {canManage && item.kind === 'appointment' && new Date(item.ends_at) <= new Date() && (
+                          <button
+                            className="text-button"
+                            disabled={Boolean(busy)}
+                            onClick={() => void change(item, 'completed')}
+                          >
+                            <Check size={14} /> Concluir atendimento
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                  {paying === item.id && item.payment_due_cents !== null && (
+                    <CustomerPayment
+                      appointment={{
+                        id: item.id,
+                        service_name: item.service_name,
+                        space_name: item.space_name,
+                        starts_at: item.starts_at,
+                        timezone: item.timezone,
+                        price_cents: item.price_cents,
+                        payment_due_cents: item.payment_due_cents,
+                        payment_claimed_at: item.payment_claimed_at,
+                      }}
+                      spaceId={item.establishment_id}
+                    />
+                  )}
+                  {confirmCancel === item.id && (
+                    <div className="inline-confirm">
+                      <span>Confirmar {item.kind === 'block' ? 'remoção do bloqueio' : 'cancelamento'}?</span>
+                      <button
+                        className="danger-button"
+                        disabled={Boolean(busy)}
+                        onClick={() => void change(item, 'cancelled')}
+                      >
+                        {busy === item.id ? 'Aguarde…' : 'Sim, confirmar'}
+                      </button>
+                      <button className="text-button" onClick={() => setConfirmCancel('')}>
+                        Voltar
+                      </button>
+                    </div>
+                  )}
+                  {reschedule === item.id && (
+                    <Reschedule
+                      item={item}
+                      close={() => setReschedule('')}
+                      done={() => {
+                        setReschedule('');
+                        setMessage('Agendamento remarcado.');
+                        appointments.reload();
+                      }}
+                    />
+                  )}
                 </div>
-              )}
-              {reschedule === item.id && (
-                <Reschedule
-                  item={item}
-                  close={() => setReschedule('')}
-                  done={() => {
-                    setReschedule('');
-                    setMessage('Agendamento remarcado.');
-                    appointments.reload();
-                  }}
-                />
-              )}
+              </article>
+            ))}
+          </div>
+          {total > 20 && (
+            <div className="pagination">
+              <button className="chip" disabled={page === 0} onClick={() => setPage(page - 1)}>
+                <ChevronLeft size={15} /> Anterior
+              </button>
+              <span>
+                {page + 1} / {Math.ceil(total / 20)}
+              </span>
+              <button className="chip" disabled={(page + 1) * 20 >= total} onClick={() => setPage(page + 1)}>
+                Próxima <ChevronRight size={15} />
+              </button>
             </div>
-          </article>
-        ))}
-      </div>
-      {total > 20 && (
-        <div className="pagination">
-          <button className="chip" disabled={page === 0} onClick={() => setPage(page - 1)}>
-            <ChevronLeft size={15} /> Anterior
-          </button>
-          <span>
-            {page + 1} / {Math.ceil(total / 20)}
-          </span>
-          <button className="chip" disabled={(page + 1) * 20 >= total} onClick={() => setPage(page + 1)}>
-            Próxima <ChevronRight size={15} />
-          </button>
-        </div>
+          )}
+        </>
       )}
     </section>
   );
@@ -372,4 +542,16 @@ export function AppointmentsPage() {
       <AppointmentsList scope="customer" />
     </section>
   );
+}
+
+/** PIX de um agendamento pendente, na lista do cliente. */
+function CustomerPayment({ appointment, spaceId }: { appointment: PayableAppointment; spaceId: string }) {
+  const info = useBookingPayment(spaceId);
+  if (!info.data)
+    return info.loading || info.error ? (
+      <RemoteState loading={info.loading} error={info.error} retry={info.reload} />
+    ) : (
+      <div className="notice">O espaço desativou o PIX. Combine o pagamento diretamente com ele.</div>
+    );
+  return <PaymentBox appointment={appointment} info={info.data} />;
 }

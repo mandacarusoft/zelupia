@@ -974,4 +974,1668 @@ $$;
 revoke all on function public.search_catalog(text, text, text, text, integer, integer) from public;
 grant execute on function public.search_catalog(text, text, text, text, integer, integer) to anon, authenticated;
 
+
+-- Migration: 20261128120000_trial_billing.sql
+-- Teste grátis (demo) e assinatura dos espaços.
+--
+-- Todo espaço novo ganha um teste grátis (padrão: 7 dias). Depois disso o responsável
+-- paga por PIX e a administração registra o pagamento. Espaço com teste vencido,
+-- pagamento vencido (após a tolerância) ou suspenso:
+--   * some do catálogo e não recebe novos agendamentos;
+--   * continua com o painel aberto para consulta, mas sem poder alterar nada;
+--   * vê os dados do PIX para regularizar.
+-- Os dados de cobrança ficam no schema private (não aparecem no catálogo público).
+
+create table private.platform_settings (
+  id boolean primary key default true check (id),
+  trial_days integer not null default 7 check (trial_days between 1 and 90),
+  grace_days integer not null default 3 check (grace_days between 0 and 30),
+  plan_name text not null default 'Plano mensal Zelupia' check (char_length(btrim(plan_name)) between 1 and 80),
+  plan_price_cents integer not null default 4990 check (plan_price_cents between 0 and 10000000),
+  billing_period_days integer not null default 30 check (billing_period_days between 1 and 366),
+  pix_key_type text not null default '' check (pix_key_type in ('', 'cpf', 'cnpj', 'email', 'phone', 'random')),
+  pix_key text not null default '' check (char_length(pix_key) <= 77),
+  pix_holder text not null default '' check (char_length(pix_holder) <= 25),
+  pix_city text not null default '' check (char_length(pix_city) <= 15),
+  payment_instructions text not null default '' check (char_length(payment_instructions) <= 1000),
+  support_contact text not null default '' check (char_length(support_contact) <= 120),
+  updated_at timestamptz not null default now(),
+  updated_by uuid references auth.users(id) on delete set null
+);
+insert into private.platform_settings default values;
+alter table private.platform_settings enable row level security;
+revoke all on private.platform_settings from public, anon, authenticated;
+
+create table private.space_billing (
+  establishment_id uuid primary key references public.establishments(id) on delete cascade,
+  plan_status text not null default 'trial' check (plan_status in ('trial', 'active', 'suspended')),
+  trial_ends_at timestamptz,
+  paid_until timestamptz, -- null com plan_status 'active' = sem vencimento (cortesia/parceria)
+  last_payment_at timestamptz,
+  admin_note text not null default '' check (char_length(admin_note) <= 300),
+  updated_at timestamptz not null default now()
+);
+alter table private.space_billing enable row level security;
+revoke all on private.space_billing from public, anon, authenticated;
+
+-- Espaços que já existiam seguem ativos, sem vencimento.
+insert into private.space_billing (establishment_id, plan_status)
+select id, 'active' from public.establishments on conflict do nothing;
+
+-- Espaço novo começa o teste grátis. Espaços de exemplo (is_demo) ficam ativos.
+create function private.start_space_trial() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  insert into private.space_billing (establishment_id, plan_status, trial_ends_at)
+  values (
+    new.id,
+    case when new.is_demo then 'active' else 'trial' end,
+    case when new.is_demo then null
+      else now() + make_interval(days => (select trial_days from private.platform_settings)) end
+  )
+  on conflict (establishment_id) do nothing;
+  return new;
+end;
+$$;
+create trigger establishments_start_trial after insert on public.establishments
+for each row execute function private.start_space_trial();
+
+-- Situação calculada da assinatura.
+--   trial / trial_ending (faltam até 3 dias) / trial_expired
+--   active / due_soon (vence em até 5 dias) / overdue (vencido, dentro da tolerância) / expired
+--   suspended
+create function private.billing_state(p_space uuid)
+returns table (status text, plan_status text, ends_at timestamptz, days_left integer, blocked boolean)
+language sql stable security definer set search_path = '' as $$
+  with b as (
+    select sb.plan_status,
+      case sb.plan_status when 'trial' then sb.trial_ends_at when 'active' then sb.paid_until end as ends_at,
+      s.grace_days
+    from private.space_billing sb cross join private.platform_settings s
+    where sb.establishment_id = p_space
+  ), calc as (
+    select b.*,
+      case
+        when b.plan_status = 'suspended' then 'suspended'
+        when b.plan_status = 'trial' and (b.ends_at is null or b.ends_at <= now()) then 'trial_expired'
+        when b.plan_status = 'trial' and b.ends_at <= now() + interval '3 days' then 'trial_ending'
+        when b.plan_status = 'trial' then 'trial'
+        when b.ends_at is null then 'active'
+        when b.ends_at > now() + interval '5 days' then 'active'
+        when b.ends_at > now() then 'due_soon'
+        when b.ends_at + make_interval(days => b.grace_days) > now() then 'overdue'
+        else 'expired'
+      end as status
+    from b
+  )
+  select c.status, c.plan_status, c.ends_at,
+    case when c.ends_at is null then null
+      else ceil(extract(epoch from (c.ends_at - now())) / 86400)::integer end,
+    c.status in ('suspended', 'trial_expired', 'expired')
+  from calc c
+  union all
+  -- Sem registro de cobrança: tratado como ativo (não deveria acontecer).
+  select 'active', 'active', null::timestamptz, null::integer, false
+  where not exists (select 1 from private.space_billing where establishment_id = p_space);
+$$;
+
+create function private.space_billing_ok(p_space uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select coalesce((select not blocked from private.billing_state(p_space) limit 1), true);
+$$;
+
+-- Escrita pelo painel exige assinatura em dia. A administração continua podendo editar.
+create or replace function private.can_access(p_space uuid, p_write boolean default false) returns boolean
+language plpgsql stable security definer set search_path = '' as $$
+declare v_member boolean;
+begin
+  if auth.uid() is null then return false; end if;
+  if private.is_admin() then return true; end if;
+  v_member := exists (
+    select 1 from public.establishment_members
+    where establishment_id = p_space and user_id = auth.uid()
+      and (not p_write or permission in ('owner', 'manager'))
+  );
+  if v_member and p_write and not private.space_billing_ok(p_space) then
+    raise exception 'O período de uso deste espaço terminou. Regularize a assinatura em Assinatura para voltar a editar.'
+      using errcode = '42501';
+  end if;
+  return v_member;
+end;
+$$;
+
+-- Catálogo: espaço bloqueado deixa de aparecer para o público.
+drop policy establishments_public_read on public.establishments;
+create policy establishments_public_read on public.establishments for select to anon, authenticated
+  using (published and private.space_billing_ok(id));
+
+-- Horários e reservas: espaço bloqueado não recebe novos agendamentos.
+create or replace function private.public_slots(p_professional uuid, p_service uuid, p_day date)
+returns table (starts_at timestamptz, ends_at timestamptz)
+language sql stable security definer set search_path = '' as $$
+  select s.* from private.available_slots(p_professional, p_service, p_day, null) s
+  where private.space_billing_ok((select establishment_id from public.professionals where id = p_professional));
+$$;
+
+create or replace function private.book_checked(p_professional uuid, p_service uuid, p_starts_at timestamptz, p_key uuid, p_expected_price integer, p_expected_duration integer)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare s public.services;
+begin
+  if auth.uid() is null or p_key is null then raise exception 'Entre na sua conta para agendar.' using errcode = '42501'; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(auth.uid()::text || p_key::text, 0));
+  if exists (select 1 from public.calendar_entries where customer_id = auth.uid() and idempotency_key = p_key) then
+    return private.book_appointment(p_professional, p_service, p_starts_at, p_key);
+  end if;
+  if not private.space_billing_ok((select establishment_id from public.professionals where id = p_professional)) then
+    raise exception 'Este espaço não está recebendo agendamentos no momento.' using errcode = '22023';
+  end if;
+  perform 1 from public.professionals where id = p_professional for update;
+  select * into s from public.services where id = p_service for share;
+  if s.id is null or p_expected_price is distinct from s.price_cents or p_expected_duration is distinct from s.duration_minutes + s.buffer_minutes then
+    raise exception 'O preço ou a duração mudou. Atualize os serviços antes de confirmar.' using errcode = '22023';
+  end if;
+  return private.book_appointment(p_professional, p_service, p_starts_at, p_key);
+end;
+$$;
+
+-- Oferta do teste grátis (texto do cadastro de espaço).
+create function private.trial_offer() returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('trial_days', trial_days, 'plan_name', plan_name,
+    'price_cents', plan_price_cents, 'period_days', billing_period_days)
+  from private.platform_settings;
+$$;
+create function public.trial_offer() returns jsonb
+language sql stable security invoker set search_path = '' as $$ select private.trial_offer() $$;
+
+-- Situação da assinatura + dados de pagamento, para quem acessa o espaço.
+create function private.space_billing_info(p_space uuid) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare v jsonb;
+begin
+  if not private.can_access(p_space, false) then raise exception 'Sem acesso a este espaço.' using errcode = '42501'; end if;
+  select jsonb_build_object(
+    'status', st.status, 'plan_status', st.plan_status, 'ends_at', st.ends_at, 'days_left', st.days_left,
+    'blocked', st.blocked, 'trial_ends_at', sb.trial_ends_at, 'paid_until', sb.paid_until,
+    'grace_days', s.grace_days, 'trial_days', s.trial_days, 'plan_name', s.plan_name,
+    'price_cents', s.plan_price_cents, 'period_days', s.billing_period_days,
+    'pix_key_type', s.pix_key_type, 'pix_key', s.pix_key, 'pix_holder', s.pix_holder, 'pix_city', s.pix_city,
+    'payment_instructions', s.payment_instructions, 'support_contact', s.support_contact)
+  into v
+  from private.billing_state(p_space) st
+  cross join private.platform_settings s
+  left join private.space_billing sb on sb.establishment_id = p_space;
+  return v;
+end;
+$$;
+create function public.space_billing(p_space uuid) returns jsonb
+language sql stable security invoker set search_path = '' as $$ select private.space_billing_info(p_space) $$;
+
+-- Administração: configurações.
+create function private.admin_platform_settings() returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not private.is_admin() then raise exception 'Acesso exclusivo da administração Zelupia.' using errcode = '42501'; end if;
+  return (select jsonb_build_object(
+    'trial_days', trial_days, 'grace_days', grace_days, 'plan_name', plan_name,
+    'price_cents', plan_price_cents, 'period_days', billing_period_days,
+    'pix_key_type', pix_key_type, 'pix_key', pix_key, 'pix_holder', pix_holder, 'pix_city', pix_city,
+    'payment_instructions', payment_instructions, 'support_contact', support_contact, 'updated_at', updated_at)
+    from private.platform_settings);
+end;
+$$;
+create function public.admin_platform_settings() returns jsonb
+language sql stable security invoker set search_path = '' as $$ select private.admin_platform_settings() $$;
+
+create function private.admin_save_platform_settings(
+  p_trial_days integer, p_grace_days integer, p_plan_name text, p_price_cents integer, p_period_days integer,
+  p_pix_key_type text, p_pix_key text, p_pix_holder text, p_pix_city text, p_instructions text, p_support text
+) returns void language plpgsql security definer set search_path = '' as $$
+declare v_key text := btrim(coalesce(p_pix_key, ''));
+begin
+  if not private.is_admin() then raise exception 'Acesso exclusivo da administração Zelupia.' using errcode = '42501'; end if;
+  if v_key <> '' and (
+    (p_pix_key_type = 'cpf' and v_key !~ '^\d{11}$') or
+    (p_pix_key_type = 'cnpj' and v_key !~ '^\d{14}$') or
+    (p_pix_key_type = 'phone' and v_key !~ '^\+55\d{10,11}$') or
+    (p_pix_key_type = 'email' and v_key !~ '^[^\s@]+@[^\s@]+\.[^\s@]{2,}$') or
+    (p_pix_key_type = 'random' and v_key !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') or
+    p_pix_key_type = ''
+  ) then
+    raise exception 'Chave PIX inválida para o tipo escolhido.' using errcode = '22023';
+  end if;
+  update private.platform_settings set
+    trial_days = p_trial_days, grace_days = p_grace_days, plan_name = btrim(p_plan_name),
+    plan_price_cents = p_price_cents, billing_period_days = p_period_days,
+    pix_key_type = case when v_key = '' then '' else p_pix_key_type end, pix_key = v_key,
+    pix_holder = btrim(coalesce(p_pix_holder, '')), pix_city = btrim(coalesce(p_pix_city, '')),
+    payment_instructions = coalesce(p_instructions, ''), support_contact = btrim(coalesce(p_support, '')),
+    updated_at = now(), updated_by = auth.uid()
+  where id;
+  perform private.audit('billing.settings', null, null);
+end;
+$$;
+create function public.admin_save_platform_settings(
+  p_trial_days integer, p_grace_days integer, p_plan_name text, p_price_cents integer, p_period_days integer,
+  p_pix_key_type text, p_pix_key text, p_pix_holder text, p_pix_city text, p_instructions text, p_support text
+) returns void language sql security invoker set search_path = '' as $$
+  select private.admin_save_platform_settings(p_trial_days, p_grace_days, p_plan_name, p_price_cents, p_period_days,
+    p_pix_key_type, p_pix_key, p_pix_holder, p_pix_city, p_instructions, p_support)
+$$;
+
+-- Administração: lista de espaços com a situação da assinatura.
+create function private.admin_billing_list(p_query text, p_status text, p_limit integer, p_offset integer)
+returns table (id uuid, name text, city text, owner_name text, owner_email text, review_status text,
+  status text, plan_status text, trial_ends_at timestamptz, paid_until timestamptz, ends_at timestamptz,
+  days_left integer, blocked boolean, last_payment_at timestamptz, admin_note text, created_at timestamptz, total_count bigint)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not private.is_admin() then raise exception 'Acesso exclusivo da administração Zelupia.' using errcode = '42501'; end if;
+  return query
+  with rows as (
+    select e.id, e.name, e.city,
+      (select p.display_name from public.establishment_members m join public.profiles p on p.id = m.user_id
+        where m.establishment_id = e.id and m.permission = 'owner' order by m.created_at limit 1) as owner_name,
+      (select u.email::text from public.establishment_members m join auth.users u on u.id = m.user_id
+        where m.establishment_id = e.id and m.permission = 'owner' order by m.created_at limit 1) as owner_email,
+      e.review_status, st.status, st.plan_status, sb.trial_ends_at, sb.paid_until, st.ends_at, st.days_left, st.blocked,
+      sb.last_payment_at, coalesce(sb.admin_note, '') as admin_note, e.created_at
+    from public.establishments e
+    cross join lateral private.billing_state(e.id) st
+    left join private.space_billing sb on sb.establishment_id = e.id
+  )
+  select r.*, count(*) over () from rows r
+  where (coalesce(p_query, '') = '' or position(lower(left(p_query, 120)) in lower(r.name || ' ' || coalesce(r.owner_name, '') || ' ' || coalesce(r.owner_email, ''))) > 0)
+    and (coalesce(p_status, '') = ''
+      or (p_status = 'trial' and r.status in ('trial', 'trial_ending'))
+      or (p_status = 'attention' and r.status in ('trial_ending', 'due_soon', 'overdue'))
+      or (p_status = 'blocked' and r.blocked)
+      or (p_status = 'active' and r.status in ('active', 'due_soon', 'overdue'))
+      or (p_status = 'suspended' and r.status = 'suspended'))
+  order by r.blocked desc, r.ends_at asc nulls last, r.name, r.id
+  limit least(greatest(p_limit, 1), 50) offset least(greatest(p_offset, 0), 10000);
+end;
+$$;
+create function public.admin_billing_list(p_query text default '', p_status text default '', p_limit integer default 20, p_offset integer default 0)
+returns table (id uuid, name text, city text, owner_name text, owner_email text, review_status text,
+  status text, plan_status text, trial_ends_at timestamptz, paid_until timestamptz, ends_at timestamptz,
+  days_left integer, blocked boolean, last_payment_at timestamptz, admin_note text, created_at timestamptz, total_count bigint)
+language sql stable security invoker set search_path = '' as $$ select * from private.admin_billing_list(p_query, p_status, p_limit, p_offset) $$;
+
+-- Administração: ações sobre a assinatura de um espaço.
+--   extend_trial      soma p_days ao teste (a partir de hoje, se já venceu)
+--   register_payment  registra pagamento: vale até p_until ou soma um período
+--   courtesy          ativo sem vencimento
+--   suspend           suspende (some do catálogo, painel só leitura)
+--   reactivate        tira a suspensão (volta para teste ou plano, conforme datas)
+create function private.admin_set_billing(p_space uuid, p_action text, p_days integer default null, p_until date default null, p_note text default '')
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  b private.space_billing;
+  s private.platform_settings;
+begin
+  if not private.is_admin() then raise exception 'Acesso exclusivo da administração Zelupia.' using errcode = '42501'; end if;
+  if char_length(coalesce(p_note, '')) > 300 then raise exception 'Observação muito longa.' using errcode = '22023'; end if;
+  select * into s from private.platform_settings;
+  insert into private.space_billing (establishment_id, plan_status) values (p_space, 'active') on conflict do nothing;
+  select * into b from private.space_billing where establishment_id = p_space for update;
+  if not exists (select 1 from public.establishments where id = p_space) then raise exception 'Espaço não encontrado.' using errcode = '22023'; end if;
+
+  if p_action = 'extend_trial' then
+    if p_days is null or p_days not between 1 and 90 then raise exception 'Informe de 1 a 90 dias.' using errcode = '22023'; end if;
+    update private.space_billing set plan_status = 'trial',
+      trial_ends_at = greatest(coalesce(trial_ends_at, now()), now()) + make_interval(days => p_days)
+    where establishment_id = p_space;
+  elsif p_action = 'register_payment' then
+    if p_until is not null and p_until < current_date then raise exception 'A data de validade precisa ser hoje ou depois.' using errcode = '22023'; end if;
+    update private.space_billing set plan_status = 'active', last_payment_at = now(),
+      paid_until = case
+        when p_until is not null then (p_until + 1)::timestamp at time zone 'America/Fortaleza'
+        else greatest(coalesce(paid_until, now()), now()) + make_interval(days => coalesce(p_days, s.billing_period_days))
+      end
+    where establishment_id = p_space;
+  elsif p_action = 'courtesy' then
+    update private.space_billing set plan_status = 'active', paid_until = null where establishment_id = p_space;
+  elsif p_action = 'suspend' then
+    update private.space_billing set plan_status = 'suspended' where establishment_id = p_space;
+  elsif p_action = 'reactivate' then
+    update private.space_billing set plan_status = case
+        when paid_until is not null or trial_ends_at is null then 'active' else 'trial' end
+    where establishment_id = p_space;
+  else
+    raise exception 'Ação inválida.' using errcode = '22023';
+  end if;
+
+  update private.space_billing set updated_at = now(),
+    admin_note = case when btrim(coalesce(p_note, '')) <> '' then btrim(p_note) else admin_note end
+  where establishment_id = p_space;
+  perform private.audit('billing.' || p_action, p_space, p_space);
+end;
+$$;
+create function public.admin_set_billing(p_space uuid, p_action text, p_days integer default null, p_until date default null, p_note text default '')
+returns void language sql security invoker set search_path = '' as $$ select private.admin_set_billing(p_space, p_action, p_days, p_until, p_note) $$;
+
+-- Permissões explícitas.
+revoke all on function
+  private.start_space_trial(), private.billing_state(uuid), private.space_billing_ok(uuid),
+  private.trial_offer(), private.space_billing_info(uuid), private.admin_platform_settings(),
+  private.admin_save_platform_settings(integer, integer, text, integer, integer, text, text, text, text, text, text),
+  private.admin_billing_list(text, text, integer, integer),
+  private.admin_set_billing(uuid, text, integer, date, text),
+  public.trial_offer(), public.space_billing(uuid), public.admin_platform_settings(),
+  public.admin_save_platform_settings(integer, integer, text, integer, integer, text, text, text, text, text, text),
+  public.admin_billing_list(text, text, integer, integer),
+  public.admin_set_billing(uuid, text, integer, date, text)
+from public, anon, authenticated;
+-- space_billing_ok é usado pela política pública do catálogo.
+grant execute on function private.space_billing_ok(uuid) to anon, authenticated;
+grant execute on function private.trial_offer(), public.trial_offer() to anon, authenticated;
+grant execute on function
+  private.space_billing_info(uuid), private.admin_platform_settings(),
+  private.admin_save_platform_settings(integer, integer, text, integer, integer, text, text, text, text, text, text),
+  private.admin_billing_list(text, text, integer, integer),
+  private.admin_set_billing(uuid, text, integer, date, text),
+  public.space_billing(uuid), public.admin_platform_settings(),
+  public.admin_save_platform_settings(integer, integer, text, integer, integer, text, text, text, text, text, text),
+  public.admin_billing_list(text, text, integer, integer),
+  public.admin_set_billing(uuid, text, integer, date, text)
+to authenticated;
+
+
+-- Migration: 20261128130000_fix_platform_settings_update.sql
+-- O Supabase recusa UPDATE sem WHERE (pg-safeupdate) em chamadas pela API.
+-- platform_settings tem uma única linha (id = true); o WHERE deixa isso explícito.
+create or replace function private.admin_save_platform_settings(
+  p_trial_days integer, p_grace_days integer, p_plan_name text, p_price_cents integer, p_period_days integer,
+  p_pix_key_type text, p_pix_key text, p_pix_holder text, p_pix_city text, p_instructions text, p_support text
+) returns void language plpgsql security definer set search_path = '' as $$
+declare v_key text := btrim(coalesce(p_pix_key, ''));
+begin
+  if not private.is_admin() then raise exception 'Acesso exclusivo da administração Zelupia.' using errcode = '42501'; end if;
+  if v_key <> '' and (
+    (p_pix_key_type = 'cpf' and v_key !~ '^\d{11}$') or
+    (p_pix_key_type = 'cnpj' and v_key !~ '^\d{14}$') or
+    (p_pix_key_type = 'phone' and v_key !~ '^\+55\d{10,11}$') or
+    (p_pix_key_type = 'email' and v_key !~ '^[^\s@]+@[^\s@]+\.[^\s@]{2,}$') or
+    (p_pix_key_type = 'random' and v_key !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') or
+    p_pix_key_type = ''
+  ) then
+    raise exception 'Chave PIX inválida para o tipo escolhido.' using errcode = '22023';
+  end if;
+  update private.platform_settings set
+    trial_days = p_trial_days, grace_days = p_grace_days, plan_name = btrim(p_plan_name),
+    plan_price_cents = p_price_cents, billing_period_days = p_period_days,
+    pix_key_type = case when v_key = '' then '' else p_pix_key_type end, pix_key = v_key,
+    pix_holder = btrim(coalesce(p_pix_holder, '')), pix_city = btrim(coalesce(p_pix_city, '')),
+    payment_instructions = coalesce(p_instructions, ''), support_contact = btrim(coalesce(p_support, '')),
+    updated_at = now(), updated_by = auth.uid()
+  where id;
+  perform private.audit('billing.settings', null, null);
+end;
+$$;
+
+
+-- Migration: 20261128140000_professional_photos.sql
+-- Foto de perfil dos profissionais.
+-- Arquivo WebP pequeno (400×400, recortado e comprimido no navegador) no bucket space-images,
+-- em <establishment_id>/professional-<uuid>.webp. O banco guarda só o caminho.
+
+alter table public.professionals
+  add column photo_path text,
+  add constraint professionals_photo_path_check check (
+    photo_path is null or (
+      photo_path ~ '^[0-9a-f-]{36}/professional-[0-9a-f-]{36}\.webp$'
+      and split_part(photo_path, '/', 1) = establishment_id::text
+    )
+  );
+comment on column public.professionals.photo_path is 'Foto de perfil no bucket space-images (WebP 400×400).';
+
+-- Envio permitido também para fotos de profissionais (somente WebP).
+drop policy space_images_insert on storage.objects;
+create policy space_images_insert on storage.objects for insert to authenticated
+with check (
+  bucket_id = 'space-images'
+  and (
+    name ~ '^[0-9a-f-]{36}/(cover|logo)-[0-9a-f-]{36}\.(webp|jpg|png)$'
+    or name ~ '^[0-9a-f-]{36}/professional-[0-9a-f-]{36}\.webp$'
+  )
+  and private.can_access((storage.foldername(name))[1]::uuid, true)
+);
+
+-- Define ou remove (p_path nulo) a foto. Devolve o caminho anterior para o app apagar o arquivo antigo.
+create function private.set_professional_photo(p_professional uuid, p_path text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare v_space uuid; v_old text;
+begin
+  select establishment_id, photo_path into v_space, v_old from public.professionals where id = p_professional for update;
+  if v_space is null then raise exception 'Profissional não encontrado.' using errcode = '22023'; end if;
+  if not private.can_access(v_space, true) then raise exception 'Sem permissão para alterar este profissional.' using errcode = '42501'; end if;
+  if p_path is not null then
+    if p_path !~ ('^' || v_space::text || '/professional-[0-9a-f-]{36}\.webp$') then
+      raise exception 'Arquivo não pertence a este espaço.' using errcode = '22023';
+    end if;
+    if not exists (select 1 from storage.objects o where o.bucket_id = 'space-images' and o.name = p_path) then
+      raise exception 'Envie a imagem antes de salvá-la.' using errcode = '22023';
+    end if;
+  end if;
+  update public.professionals set photo_path = p_path where id = p_professional;
+  perform private.audit('professional.photo', p_professional, v_space);
+  return case when v_old is distinct from p_path then v_old end;
+end;
+$$;
+create function public.set_professional_photo(p_professional uuid, p_path text) returns text
+language sql security invoker set search_path = '' as $$ select private.set_professional_photo(p_professional, p_path) $$;
+
+revoke all on function private.set_professional_photo(uuid, text), public.set_professional_photo(uuid, text) from public, anon, authenticated;
+grant execute on function private.set_professional_photo(uuid, text), public.set_professional_photo(uuid, text) to authenticated;
+
+
+-- Migration: 20261128150000_team_roles.sql
+-- Perfis do espaço: Dono e Funcionário.
+--
+--   Dono (owner)         painel completo do espaço.
+--   Funcionário (staff)  vê só a própria visão geral, a própria agenda e os próprios horários
+--                        (sem editar). Continua podendo agendar como cliente.
+--   Dono que também atende: owner + vínculo com um profissional ("Minha agenda").
+--
+-- O vínculo conta ↔ profissional fica em private.professional_accounts (não é público).
+-- O dono pode criar a conta do funcionário com senha provisória (troca obrigatória
+-- no primeiro acesso) ou ligar uma conta que já existe.
+
+-- 1. Só dois perfis. Gestor vira Dono (mantém o que já fazia); Consulta vira Funcionário.
+alter table public.establishment_members drop constraint if exists establishment_members_permission_check;
+update public.establishment_members set permission = 'owner' where permission = 'manager';
+update public.establishment_members set permission = 'staff' where permission = 'viewer';
+alter table public.establishment_members
+  add constraint establishment_members_permission_check check (permission in ('owner', 'staff'));
+
+-- 2. Vínculo conta ↔ profissional.
+create table private.professional_accounts (
+  professional_id uuid primary key references public.professionals(id) on delete cascade,
+  establishment_id uuid not null references public.establishments(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  created_by uuid references auth.users(id) on delete set null,
+  unique (establishment_id, user_id)
+);
+create index professional_accounts_user_idx on private.professional_accounts(user_id);
+alter table private.professional_accounts enable row level security;
+revoke all on private.professional_accounts from public, anon, authenticated;
+
+-- 3. Regras de acesso.
+create function private.is_space_owner(p_space uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select auth.uid() is not null and (private.is_admin() or exists (
+    select 1 from public.establishment_members
+    where establishment_id = p_space and user_id = auth.uid() and permission = 'owner'));
+$$;
+
+create function private.is_my_professional(p_professional uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select auth.uid() is not null and exists (
+    select 1 from private.professional_accounts where professional_id = p_professional and user_id = auth.uid());
+$$;
+
+-- Escrita no painel: somente o dono (e a administração). Leitura: qualquer membro.
+create or replace function private.can_access(p_space uuid, p_write boolean default false) returns boolean
+language plpgsql stable security definer set search_path = '' as $$
+declare v_member boolean;
+begin
+  if auth.uid() is null then return false; end if;
+  if private.is_admin() then return true; end if;
+  v_member := exists (
+    select 1 from public.establishment_members
+    where establishment_id = p_space and user_id = auth.uid()
+      and (not p_write or permission = 'owner')
+  );
+  if v_member and p_write and not private.space_billing_ok(p_space) then
+    raise exception 'O período de uso deste espaço terminou. Regularize a assinatura em Assinatura para voltar a editar.'
+      using errcode = '42501';
+  end if;
+  return v_member;
+end;
+$$;
+
+-- Agenda: o dono vê tudo; o funcionário só os próprios atendimentos.
+drop policy calendar_read_member on public.calendar_entries;
+create policy calendar_read_member on public.calendar_entries for select to authenticated
+  using (private.is_space_owner(establishment_id) or private.is_my_professional(professional_id));
+
+-- 4. Lista da agenda com filtro por profissional e restrição do funcionário.
+drop function public.list_appointments(text, uuid, date, date, text, integer, integer);
+drop function private.list_appointments(text, uuid, date, date, text, integer, integer);
+create function private.list_appointments(p_scope text, p_space uuid, p_from date, p_to date, p_status text, p_limit integer, p_offset integer, p_professional uuid)
+returns table (id uuid, establishment_id uuid, space_name text, professional_id uuid, professional_name text, customer_name text, customer_phone text, service_id uuid, service_name text, price_cents integer, starts_at timestamptz, ends_at timestamptz, status text, kind text, timezone text, total_count bigint)
+language plpgsql stable security definer set search_path = '' as $$
+declare v_all boolean := true;
+begin
+  if auth.uid() is null or p_scope not in ('admin', 'space', 'customer') or (p_scope = 'admin' and not private.is_admin())
+    or (p_scope = 'space' and not private.can_access(p_space)) then
+    raise exception 'Agenda não autorizada.' using errcode = '42501';
+  end if;
+  if p_from is null or p_to is null or p_to < p_from or p_to - p_from > 366 then
+    raise exception 'Selecione um período de até 366 dias.' using errcode = '22023';
+  end if;
+  if p_scope = 'space' then v_all := private.is_space_owner(p_space); end if;
+  return query
+  select ce.id, ce.establishment_id, e.name, ce.professional_id, p.display_name, coalesce(pr.display_name, 'Cliente'), pr.phone,
+    ce.service_id, ce.service_name_snapshot, ce.price_cents_snapshot, ce.starts_at, ce.ends_at, ce.status, ce.kind, e.timezone, count(*) over ()
+  from public.calendar_entries ce
+  join public.establishments e on e.id = ce.establishment_id
+  join public.professionals p on p.id = ce.professional_id
+  left join public.profiles pr on pr.id = ce.customer_id
+  where (p_scope = 'admin' or (p_scope = 'space' and ce.establishment_id = p_space) or (p_scope = 'customer' and ce.customer_id = auth.uid()))
+    and (v_all or private.is_my_professional(ce.professional_id))
+    and (p_professional is null or ce.professional_id = p_professional)
+    and (ce.starts_at at time zone e.timezone)::date between p_from and p_to
+    and (coalesce(p_status, '') = '' or ce.status = p_status)
+  order by ce.starts_at desc, ce.id
+  limit least(greatest(p_limit, 1), 50) offset least(greatest(p_offset, 0), 10000);
+end;
+$$;
+create function public.list_appointments(p_scope text, p_space uuid, p_from date, p_to date, p_status text default '', p_limit integer default 20, p_offset integer default 0, p_professional uuid default null)
+returns table (id uuid, establishment_id uuid, space_name text, professional_id uuid, professional_name text, customer_name text, customer_phone text, service_id uuid, service_name text, price_cents integer, starts_at timestamptz, ends_at timestamptz, status text, kind text, timezone text, total_count bigint)
+language sql stable security invoker set search_path = '' as $$
+  select * from private.list_appointments(p_scope, p_space, p_from, p_to, p_status, p_limit, p_offset, p_professional)
+$$;
+
+-- 5. Indicadores: funcionário vê só os próprios números.
+create or replace function private.dashboard_metrics(p_space uuid, p_from date, p_to date) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare v_result jsonb; v_own boolean;
+begin
+  if (p_space is null and not private.is_admin()) or (p_space is not null and not private.can_access(p_space)) then
+    raise exception 'Painel não autorizado.' using errcode = '42501';
+  end if;
+  if p_from is null or p_to is null or p_to < p_from or p_to - p_from > 366 then
+    raise exception 'Período inválido.' using errcode = '22023';
+  end if;
+  v_own := p_space is not null and not private.is_space_owner(p_space);
+  with period as (
+    select ce.* from public.calendar_entries ce join public.establishments e on e.id = ce.establishment_id
+    where (p_space is null or ce.establishment_id = p_space) and ce.kind = 'appointment'
+      and (not v_own or private.is_my_professional(ce.professional_id))
+      and (ce.starts_at at time zone e.timezone)::date between p_from and p_to
+  )
+  select jsonb_build_object(
+    'own', v_own,
+    'spaces', (select count(*) from public.establishments where p_space is null or id = p_space),
+    'pending_spaces', (select count(*) from public.establishments where review_status = 'pending' and (p_space is null or id = p_space)),
+    'customers', case when p_space is null then (select count(*) from public.profiles) else (select count(distinct customer_id) from period) end,
+    'services', (select count(*) from public.services where active and (p_space is null or establishment_id = p_space)),
+    'professionals', (select count(*) from public.professionals where active and (p_space is null or establishment_id = p_space)),
+    'appointments', count(*), 'confirmed', count(*) filter (where status = 'confirmed'),
+    'completed', count(*) filter (where status = 'completed'), 'cancelled', count(*) filter (where status = 'cancelled'),
+    'booked_cents', coalesce(sum(price_cents_snapshot) filter (where status in ('confirmed', 'completed')), 0),
+    'completed_cents', coalesce(sum(price_cents_snapshot) filter (where status = 'completed'), 0),
+    'daily', (select coalesce(jsonb_agg(jsonb_build_object('date', d.day::date, 'count',
+        (select count(*) from period pp join public.establishments ee on ee.id = pp.establishment_id
+         where (pp.starts_at at time zone ee.timezone)::date = d.day::date)) order by d.day), '[]'::jsonb)
+      from generate_series(p_from::timestamp, p_to::timestamp, interval '1 day') d(day))
+  ) into v_result from period;
+  return v_result;
+end;
+$$;
+
+-- 6. Assinatura: só o dono vê cobrança e PIX.
+create or replace function private.space_billing_info(p_space uuid) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare v jsonb;
+begin
+  if not private.is_space_owner(p_space) then raise exception 'Somente o dono do espaço vê a assinatura.' using errcode = '42501'; end if;
+  select jsonb_build_object(
+    'status', st.status, 'plan_status', st.plan_status, 'ends_at', st.ends_at, 'days_left', st.days_left,
+    'blocked', st.blocked, 'trial_ends_at', sb.trial_ends_at, 'paid_until', sb.paid_until,
+    'grace_days', s.grace_days, 'trial_days', s.trial_days, 'plan_name', s.plan_name,
+    'price_cents', s.plan_price_cents, 'period_days', s.billing_period_days,
+    'pix_key_type', s.pix_key_type, 'pix_key', s.pix_key, 'pix_holder', s.pix_holder, 'pix_city', s.pix_city,
+    'payment_instructions', s.payment_instructions, 'support_contact', s.support_contact)
+  into v
+  from private.billing_state(p_space) st
+  cross join private.platform_settings s
+  left join private.space_billing sb on sb.establishment_id = p_space;
+  return v;
+end;
+$$;
+
+-- 7. Onde a pessoa trabalha (para montar o menu do painel).
+create function private.my_work()
+returns table (establishment_id uuid, establishment_name text, permission text, professional_id uuid, professional_name text)
+language sql stable security definer set search_path = '' as $$
+  select m.establishment_id, e.name, m.permission, pa.professional_id, p.display_name
+  from public.establishment_members m
+  join public.establishments e on e.id = m.establishment_id
+  left join private.professional_accounts pa on pa.establishment_id = m.establishment_id and pa.user_id = m.user_id
+  left join public.professionals p on p.id = pa.professional_id
+  where m.user_id = auth.uid()
+  order by e.name;
+$$;
+create function public.my_work()
+returns table (establishment_id uuid, establishment_name text, permission text, professional_id uuid, professional_name text)
+language sql stable security invoker set search_path = '' as $$ select * from private.my_work() $$;
+
+-- 8. Equipe do espaço (para o dono).
+create function private.team_members(p_space uuid)
+returns table (user_id uuid, display_name text, email text, permission text, professional_id uuid, professional_name text, pending_password boolean)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not private.is_space_owner(p_space) then raise exception 'Somente o dono vê a equipe.' using errcode = '42501'; end if;
+  return query
+  select m.user_id, pr.display_name, u.email::text, m.permission, pa.professional_id, p.display_name,
+    coalesce((u.raw_user_meta_data ->> 'must_change_password')::boolean, false)
+  from public.establishment_members m
+  join auth.users u on u.id = m.user_id
+  left join public.profiles pr on pr.id = m.user_id
+  left join private.professional_accounts pa on pa.establishment_id = m.establishment_id and pa.user_id = m.user_id
+  left join public.professionals p on p.id = pa.professional_id
+  where m.establishment_id = p_space
+  order by m.permission, pr.display_name
+  limit 200;
+end;
+$$;
+create function public.team_members(p_space uuid)
+returns table (user_id uuid, display_name text, email text, permission text, professional_id uuid, professional_name text, pending_password boolean)
+language sql stable security invoker set search_path = '' as $$ select * from private.team_members(p_space) $$;
+
+-- 9. Dar acesso ao profissional: liga uma conta existente ou cria uma nova com senha provisória.
+create function private.give_professional_access(p_professional uuid, p_email text, p_password text default null)
+returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_space uuid;
+  v_name text;
+  v_email text := lower(btrim(coalesce(p_email, '')));
+  v_user uuid;
+  v_old uuid;
+  v_result text := 'linked';
+begin
+  select establishment_id, display_name into v_space, v_name from public.professionals where id = p_professional for update;
+  if v_space is null then raise exception 'Profissional não encontrado.' using errcode = '22023'; end if;
+  if not private.is_space_owner(v_space) or not private.can_access(v_space, true) then
+    raise exception 'Somente o dono do espaço dá acesso à equipe.' using errcode = '42501';
+  end if;
+  if v_email !~ '^[^\s@]+@[^\s@]+\.[^\s@]{2,}$' or char_length(v_email) > 254 then
+    raise exception 'Informe um e-mail válido.' using errcode = '22023';
+  end if;
+
+  select id into v_user from auth.users where lower(email) = v_email;
+  if v_user is null then
+    if p_password is null or char_length(p_password) < 10 or char_length(p_password) > 72 then
+      raise exception 'Este e-mail ainda não tem conta na Zelupia. Defina uma senha provisória com pelo menos 10 caracteres.'
+        using errcode = '22023';
+    end if;
+    v_user := gen_random_uuid();
+    -- Mesmo formato que o Supabase Auth grava no cadastro por e-mail (já confirmado).
+    insert into auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
+      raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
+      confirmation_token, recovery_token, email_change_token_new, email_change,
+      email_change_token_current, reauthentication_token, phone_change_token, phone_change)
+    values ('00000000-0000-0000-0000-000000000000', v_user, 'authenticated', 'authenticated', v_email,
+      extensions.crypt(p_password, extensions.gen_salt('bf')), now(),
+      jsonb_build_object('provider', 'email', 'providers', jsonb_build_array('email')),
+      jsonb_build_object('display_name', v_name, 'must_change_password', true, 'created_for_space', v_space),
+      now(), now(), '', '', '', '', '', '', '', '');
+    insert into auth.identities (id, provider_id, user_id, identity_data, provider, last_sign_in_at, created_at, updated_at)
+    values (gen_random_uuid(), v_user::text, v_user,
+      jsonb_build_object('sub', v_user::text, 'email', v_email, 'email_verified', true, 'phone_verified', false),
+      'email', null, now(), now());
+    v_result := 'created';
+  end if;
+
+  if exists (select 1 from private.professional_accounts where establishment_id = v_space and user_id = v_user and professional_id <> p_professional) then
+    raise exception 'Esta conta já está ligada a outro profissional deste espaço.' using errcode = '22023';
+  end if;
+
+  -- Troca de conta: tira o acesso da anterior (se ela não for dona).
+  select user_id into v_old from private.professional_accounts where professional_id = p_professional;
+  if v_old is not null and v_old <> v_user then
+    delete from private.professional_accounts where professional_id = p_professional;
+    delete from public.establishment_members where establishment_id = v_space and user_id = v_old and permission = 'staff';
+  end if;
+
+  insert into private.professional_accounts (professional_id, establishment_id, user_id, created_by)
+  values (p_professional, v_space, v_user, auth.uid())
+  on conflict (professional_id) do nothing;
+  insert into public.establishment_members (establishment_id, user_id, permission)
+  values (v_space, v_user, 'staff')
+  on conflict (establishment_id, user_id) do nothing; -- dono continua dono
+  perform private.audit('team.access_' || v_result, p_professional, v_space);
+  return v_result;
+end;
+$$;
+create function public.give_professional_access(p_professional uuid, p_email text, p_password text default null)
+returns text language sql security invoker set search_path = '' as $$
+  select private.give_professional_access(p_professional, p_email, p_password)
+$$;
+
+-- 10. Remover o acesso (a conta continua existindo como cliente).
+create function private.remove_professional_access(p_professional uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+declare v_space uuid; v_user uuid;
+begin
+  select establishment_id, user_id into v_space, v_user from private.professional_accounts where professional_id = p_professional;
+  if v_space is null then return; end if;
+  if not private.is_space_owner(v_space) then raise exception 'Somente o dono do espaço altera a equipe.' using errcode = '42501'; end if;
+  delete from private.professional_accounts where professional_id = p_professional;
+  delete from public.establishment_members where establishment_id = v_space and user_id = v_user and permission = 'staff';
+  perform private.audit('team.access_removed', p_professional, v_space);
+end;
+$$;
+create function public.remove_professional_access(p_professional uuid) returns void
+language sql security invoker set search_path = '' as $$ select private.remove_professional_access(p_professional) $$;
+
+-- 11. Formulário antigo de "Gestor/Consulta" deixa de existir.
+drop function public.manage_member(uuid, text, text, boolean);
+drop function private.manage_member(uuid, text, text, boolean);
+
+-- Permissões explícitas.
+revoke all on function
+  private.is_space_owner(uuid), private.is_my_professional(uuid),
+  private.list_appointments(text, uuid, date, date, text, integer, integer, uuid),
+  public.list_appointments(text, uuid, date, date, text, integer, integer, uuid),
+  private.my_work(), public.my_work(), private.team_members(uuid), public.team_members(uuid),
+  private.give_professional_access(uuid, text, text), public.give_professional_access(uuid, text, text),
+  private.remove_professional_access(uuid), public.remove_professional_access(uuid)
+from public, anon, authenticated;
+grant execute on function
+  private.is_space_owner(uuid), private.is_my_professional(uuid),
+  private.list_appointments(text, uuid, date, date, text, integer, integer, uuid),
+  public.list_appointments(text, uuid, date, date, text, integer, integer, uuid),
+  private.my_work(), public.my_work(), private.team_members(uuid), public.team_members(uuid),
+  private.give_professional_access(uuid, text, text), public.give_professional_access(uuid, text, text),
+  private.remove_professional_access(uuid), public.remove_professional_access(uuid)
+to authenticated;
+
+
+-- Migration: 20261128160000_space_address.sql
+-- Endereço completo do espaço, validado por CEP (ViaCEP) e cidade oficial do IBGE.
+-- O navegador consulta CEP/IBGE e envia o código IBGE do município; o banco confere
+-- formato do CEP, a UF e se o código IBGE pertence à UF informada.
+
+alter table public.establishments
+  add column postal_code text check (postal_code is null or postal_code ~ '^\d{8}$'),
+  add column ibge_code text check (ibge_code is null or ibge_code ~ '^\d{7}$'),
+  add column street text check (street is null or char_length(btrim(street)) between 2 and 150),
+  add column street_number text check (street_number is null or char_length(btrim(street_number)) between 1 and 20);
+comment on column public.establishments.postal_code is 'CEP (só dígitos). Endereço comercial público do espaço.';
+comment on column public.establishments.ibge_code is 'Código IBGE do município (7 dígitos).';
+
+-- Código IBGE de cada UF (2 primeiros dígitos do código do município).
+create function private.uf_ibge_prefix(p_uf text) returns text
+language sql immutable set search_path = '' as $$
+  select case upper(p_uf)
+    when 'RO' then '11' when 'AC' then '12' when 'AM' then '13' when 'RR' then '14' when 'PA' then '15'
+    when 'AP' then '16' when 'TO' then '17' when 'MA' then '21' when 'PI' then '22' when 'CE' then '23'
+    when 'RN' then '24' when 'PB' then '25' when 'PE' then '26' when 'AL' then '27' when 'SE' then '28'
+    when 'BA' then '29' when 'MG' then '31' when 'ES' then '32' when 'RJ' then '33' when 'SP' then '35'
+    when 'PR' then '41' when 'SC' then '42' when 'RS' then '43' when 'MS' then '50' when 'MT' then '51'
+    when 'GO' then '52' when 'DF' then '53' end;
+$$;
+
+create function private.save_space_address(
+  p_space uuid, p_postal_code text, p_state text, p_city text, p_ibge text,
+  p_neighborhood text, p_street text, p_number text
+) returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_cep text := regexp_replace(coalesce(p_postal_code, ''), '\D', '', 'g');
+  v_uf text := upper(btrim(coalesce(p_state, '')));
+  v_prefix text := private.uf_ibge_prefix(v_uf);
+begin
+  if not private.can_access(p_space, true) then raise exception 'Sem permissão para alterar este espaço.' using errcode = '42501'; end if;
+  if v_cep !~ '^\d{8}$' then raise exception 'Informe um CEP com 8 dígitos.' using errcode = '22023'; end if;
+  if v_prefix is null then raise exception 'Estado (UF) inválido.' using errcode = '22023'; end if;
+  if coalesce(p_ibge, '') !~ '^\d{7}$' or left(p_ibge, 2) <> v_prefix then
+    raise exception 'Escolha a cidade na lista oficial do IBGE para o estado informado.' using errcode = '22023';
+  end if;
+  if char_length(btrim(coalesce(p_city, ''))) not between 2 and 100 then raise exception 'Cidade inválida.' using errcode = '22023'; end if;
+  if char_length(btrim(coalesce(p_neighborhood, ''))) not between 2 and 100 then raise exception 'Informe o bairro.' using errcode = '22023'; end if;
+  if char_length(btrim(coalesce(p_street, ''))) not between 2 and 150 then raise exception 'Informe a rua.' using errcode = '22023'; end if;
+  if char_length(btrim(coalesce(p_number, ''))) not between 1 and 20 then raise exception 'Informe o número (ou S/N).' using errcode = '22023'; end if;
+  update public.establishments set
+    postal_code = v_cep, state_code = v_uf, city = btrim(p_city), ibge_code = p_ibge,
+    neighborhood = btrim(p_neighborhood), street = btrim(p_street), street_number = btrim(p_number)
+  where id = p_space;
+  perform private.audit('space.address', p_space, p_space);
+end;
+$$;
+create function public.save_space_address(
+  p_space uuid, p_postal_code text, p_state text, p_city text, p_ibge text,
+  p_neighborhood text, p_street text, p_number text
+) returns void language sql security invoker set search_path = '' as $$
+  select private.save_space_address(p_space, p_postal_code, p_state, p_city, p_ibge, p_neighborhood, p_street, p_number)
+$$;
+
+revoke all on function private.uf_ibge_prefix(text),
+  private.save_space_address(uuid, text, text, text, text, text, text, text),
+  public.save_space_address(uuid, text, text, text, text, text, text, text)
+from public, anon, authenticated;
+grant execute on function private.save_space_address(uuid, text, text, text, text, text, text, text),
+  public.save_space_address(uuid, text, text, text, text, text, text, text)
+to authenticated;
+
+
+-- Migration: 20261128170000_avatars_and_space_payments.sql
+-- 1) Foto de perfil da conta (cliente/funcionário), separada da foto de profissional do espaço.
+-- 2) PIX de cada espaço com sinal (percentual antecipado) e confirmação manual pelo dono.
+
+-- ========== Foto de perfil ==========
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('avatars', 'avatars', true, 1048576, array['image/webp'])
+on conflict (id) do update set public = excluded.public, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+-- Cada pessoa só envia/apaga arquivos na própria pasta: <user_id>/avatar-<uuid>.webp
+create policy avatars_insert on storage.objects for insert to authenticated
+with check (
+  bucket_id = 'avatars'
+  and name ~ '^[0-9a-f-]{36}/avatar-[0-9a-f-]{36}\.webp$'
+  and split_part(name, '/', 1) = auth.uid()::text
+);
+create policy avatars_delete on storage.objects for delete to authenticated
+using (bucket_id = 'avatars' and split_part(name, '/', 1) = auth.uid()::text);
+create policy avatars_select on storage.objects for select to authenticated
+using (bucket_id = 'avatars' and split_part(name, '/', 1) = auth.uid()::text);
+
+alter table public.profiles
+  add column avatar_path text,
+  add constraint profiles_avatar_path_check check (
+    avatar_path is null or (avatar_path ~ '^[0-9a-f-]{36}/avatar-[0-9a-f-]{36}\.webp$' and split_part(avatar_path, '/', 1) = id::text)
+  );
+
+create function private.set_my_avatar(p_path text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare v_old text;
+begin
+  if auth.uid() is null then raise exception 'Entre na sua conta.' using errcode = '42501'; end if;
+  if p_path is not null then
+    if p_path !~ ('^' || auth.uid()::text || '/avatar-[0-9a-f-]{36}\.webp$') then
+      raise exception 'Arquivo inválido.' using errcode = '22023';
+    end if;
+    if not exists (select 1 from storage.objects where bucket_id = 'avatars' and name = p_path) then
+      raise exception 'Envie a imagem antes de salvá-la.' using errcode = '22023';
+    end if;
+  end if;
+  select avatar_path into v_old from public.profiles where id = auth.uid() for update;
+  update public.profiles set avatar_path = p_path where id = auth.uid();
+  return case when v_old is distinct from p_path then v_old end;
+end;
+$$;
+create function public.set_my_avatar(p_path text) returns text
+language sql security invoker set search_path = '' as $$ select private.set_my_avatar(p_path) $$;
+
+-- my_work passa a trazer a foto do profissional (usada no painel do funcionário).
+drop function public.my_work();
+drop function private.my_work();
+create function private.my_work()
+returns table (establishment_id uuid, establishment_name text, permission text, professional_id uuid, professional_name text, professional_photo text)
+language sql stable security definer set search_path = '' as $$
+  select m.establishment_id, e.name, m.permission, pa.professional_id, p.display_name, p.photo_path
+  from public.establishment_members m
+  join public.establishments e on e.id = m.establishment_id
+  left join private.professional_accounts pa on pa.establishment_id = m.establishment_id and pa.user_id = m.user_id
+  left join public.professionals p on p.id = pa.professional_id
+  where m.user_id = auth.uid()
+  order by e.name;
+$$;
+create function public.my_work()
+returns table (establishment_id uuid, establishment_name text, permission text, professional_id uuid, professional_name text, professional_photo text)
+language sql stable security invoker set search_path = '' as $$ select * from private.my_work() $$;
+
+-- ========== PIX do espaço ==========
+create function private.pix_key_valid(p_type text, p_key text) returns boolean
+language sql immutable set search_path = '' as $$
+  select case p_type
+    when 'cpf' then p_key ~ '^\d{11}$'
+    when 'cnpj' then p_key ~ '^\d{14}$'
+    when 'phone' then p_key ~ '^\+55\d{10,11}$'
+    when 'email' then p_key ~ '^[^\s@]+@[^\s@]+\.[^\s@]{2,}$' and char_length(p_key) <= 77
+    when 'random' then p_key ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    else false end;
+$$;
+
+create table private.space_payment_settings (
+  establishment_id uuid primary key references public.establishments(id) on delete cascade,
+  enabled boolean not null default false,
+  pix_key_type text not null default '' check (pix_key_type in ('', 'cpf', 'cnpj', 'email', 'phone', 'random')),
+  pix_key text not null default '' check (char_length(pix_key) <= 77),
+  pix_holder text not null default '' check (char_length(pix_holder) <= 25),
+  pix_city text not null default '' check (char_length(pix_city) <= 15),
+  -- Percentual pago no agendamento. 0 = sem divisão: o PIX cobra 100% antes.
+  deposit_percent integer not null default 50 check (deposit_percent between 0 and 100),
+  whatsapp text not null default '' check (whatsapp = '' or whatsapp ~ '^55\d{10,11}$'),
+  instructions text not null default '' check (char_length(instructions) <= 500),
+  updated_at timestamptz not null default now()
+);
+alter table private.space_payment_settings enable row level security;
+revoke all on private.space_payment_settings from public, anon, authenticated;
+
+create function private.space_payment_settings(p_space uuid) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not private.is_space_owner(p_space) then raise exception 'Somente o dono do espaço vê a cobrança.' using errcode = '42501'; end if;
+  return coalesce((select to_jsonb(s) - 'establishment_id' from private.space_payment_settings s where s.establishment_id = p_space),
+    jsonb_build_object('enabled', false, 'pix_key_type', '', 'pix_key', '', 'pix_holder', '', 'pix_city', '',
+      'deposit_percent', 50, 'whatsapp', '', 'instructions', ''));
+end;
+$$;
+create function public.space_payment_settings(p_space uuid) returns jsonb
+language sql stable security invoker set search_path = '' as $$ select private.space_payment_settings(p_space) $$;
+
+create function private.save_space_payment_settings(
+  p_space uuid, p_enabled boolean, p_pix_key_type text, p_pix_key text, p_pix_holder text, p_pix_city text,
+  p_deposit_percent integer, p_whatsapp text, p_instructions text
+) returns void language plpgsql security definer set search_path = '' as $$
+declare v_key text := btrim(coalesce(p_pix_key, '')); v_whats text := regexp_replace(coalesce(p_whatsapp, ''), '\D', '', 'g');
+begin
+  if not private.is_space_owner(p_space) or not private.can_access(p_space, true) then
+    raise exception 'Somente o dono do espaço altera a cobrança.' using errcode = '42501';
+  end if;
+  if v_whats <> '' and v_whats !~ '^55' then v_whats := '55' || v_whats; end if;
+  if v_key <> '' and not private.pix_key_valid(p_pix_key_type, v_key) then
+    raise exception 'Chave PIX inválida para o tipo escolhido.' using errcode = '22023';
+  end if;
+  if coalesce(p_enabled, false) and (v_key = '' or char_length(btrim(coalesce(p_pix_holder, ''))) < 2 or char_length(btrim(coalesce(p_pix_city, ''))) < 2) then
+    raise exception 'Para cobrar pelo PIX, preencha a chave, o favorecido e a cidade.' using errcode = '22023';
+  end if;
+  if v_whats <> '' and v_whats !~ '^55\d{10,11}$' then raise exception 'WhatsApp inválido. Use DDD + número.' using errcode = '22023'; end if;
+  if p_deposit_percent is null or p_deposit_percent not between 0 and 100 then raise exception 'Percentual de 0 a 100.' using errcode = '22023'; end if;
+  insert into private.space_payment_settings as s (establishment_id, enabled, pix_key_type, pix_key, pix_holder, pix_city, deposit_percent, whatsapp, instructions, updated_at)
+  values (p_space, coalesce(p_enabled, false), case when v_key = '' then '' else p_pix_key_type end, v_key,
+    left(btrim(coalesce(p_pix_holder, '')), 25), left(btrim(coalesce(p_pix_city, '')), 15), p_deposit_percent, v_whats,
+    left(coalesce(p_instructions, ''), 500), now())
+  on conflict (establishment_id) do update set enabled = excluded.enabled, pix_key_type = excluded.pix_key_type,
+    pix_key = excluded.pix_key, pix_holder = excluded.pix_holder, pix_city = excluded.pix_city,
+    deposit_percent = excluded.deposit_percent, whatsapp = excluded.whatsapp, instructions = excluded.instructions,
+    updated_at = now();
+  perform private.audit('payment.settings', p_space, p_space);
+end;
+$$;
+create function public.save_space_payment_settings(
+  p_space uuid, p_enabled boolean, p_pix_key_type text, p_pix_key text, p_pix_holder text, p_pix_city text,
+  p_deposit_percent integer, p_whatsapp text, p_instructions text
+) returns void language sql security invoker set search_path = '' as $$
+  select private.save_space_payment_settings(p_space, p_enabled, p_pix_key_type, p_pix_key, p_pix_holder, p_pix_city, p_deposit_percent, p_whatsapp, p_instructions)
+$$;
+
+-- Dados de pagamento que o cliente vê (só quando o espaço cobra pelo PIX).
+create function private.booking_payment_info(p_space uuid) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select case when auth.uid() is null then null else (
+    select jsonb_build_object('enabled', true, 'pix_key_type', s.pix_key_type, 'pix_key', s.pix_key, 'pix_holder', s.pix_holder,
+      'pix_city', s.pix_city, 'deposit_percent', s.deposit_percent, 'whatsapp', s.whatsapp, 'instructions', s.instructions)
+    from private.space_payment_settings s
+    where s.establishment_id = p_space and s.enabled and s.pix_key <> '') end;
+$$;
+create function public.booking_payment_info(p_space uuid) returns jsonb
+language sql stable security invoker set search_path = '' as $$ select private.booking_payment_info(p_space) $$;
+
+-- Pagamento de cada agendamento.
+alter table public.calendar_entries
+  add column payment_status text check (payment_status in ('pending', 'paid')),
+  add column payment_due_cents integer check (payment_due_cents >= 0),
+  add column payment_claimed_at timestamptz,
+  add column payment_confirmed_at timestamptz;
+
+create or replace function private.book_checked(p_professional uuid, p_service uuid, p_starts_at timestamptz, p_key uuid, p_expected_price integer, p_expected_duration integer)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare s public.services; v_id uuid; v_pay private.space_payment_settings;
+begin
+  if auth.uid() is null or p_key is null then raise exception 'Entre na sua conta para agendar.' using errcode = '42501'; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(auth.uid()::text || p_key::text, 0));
+  if exists (select 1 from public.calendar_entries where customer_id = auth.uid() and idempotency_key = p_key) then
+    return private.book_appointment(p_professional, p_service, p_starts_at, p_key);
+  end if;
+  if not private.space_billing_ok((select establishment_id from public.professionals where id = p_professional)) then
+    raise exception 'Este espaço não está recebendo agendamentos no momento.' using errcode = '22023';
+  end if;
+  perform 1 from public.professionals where id = p_professional for update;
+  select * into s from public.services where id = p_service for share;
+  if s.id is null or p_expected_price is distinct from s.price_cents or p_expected_duration is distinct from s.duration_minutes + s.buffer_minutes then
+    raise exception 'O preço ou a duração mudou. Atualize os serviços antes de confirmar.' using errcode = '22023';
+  end if;
+  v_id := private.book_appointment(p_professional, p_service, p_starts_at, p_key);
+  -- Espaço que cobra pelo PIX: o horário fica reservado aguardando o pagamento.
+  select * into v_pay from private.space_payment_settings where establishment_id = s.establishment_id and enabled and pix_key <> '';
+  if v_pay.establishment_id is not null and s.price_cents > 0 then
+    update public.calendar_entries set payment_status = 'pending',
+      payment_due_cents = case when v_pay.deposit_percent in (0, 100) then s.price_cents
+        else round(s.price_cents * v_pay.deposit_percent / 100.0)::integer end
+    where id = v_id and payment_status is null;
+  end if;
+  return v_id;
+end;
+$$;
+
+create function private.claim_payment(p_id uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  update public.calendar_entries set payment_claimed_at = coalesce(payment_claimed_at, now())
+  where id = p_id and customer_id = auth.uid() and payment_status = 'pending';
+  if not found then raise exception 'Agendamento não encontrado ou já pago.' using errcode = '22023'; end if;
+end;
+$$;
+create function public.claim_payment(p_id uuid) returns void
+language sql security invoker set search_path = '' as $$ select private.claim_payment(p_id) $$;
+
+create function private.mark_payment(p_id uuid, p_paid boolean) returns void
+language plpgsql security definer set search_path = '' as $$
+declare v_space uuid;
+begin
+  select establishment_id into v_space from public.calendar_entries where id = p_id and payment_status is not null for update;
+  if v_space is null then raise exception 'Este agendamento não tem pagamento pelo PIX.' using errcode = '22023'; end if;
+  if not private.is_space_owner(v_space) or not private.can_access(v_space, true) then
+    raise exception 'Somente o dono do espaço confirma pagamentos.' using errcode = '42501';
+  end if;
+  update public.calendar_entries set
+    payment_status = case when p_paid then 'paid' else 'pending' end,
+    payment_confirmed_at = case when p_paid then now() end
+  where id = p_id;
+  perform private.audit(case when p_paid then 'payment.confirmed' else 'payment.reopened' end, p_id, v_space);
+end;
+$$;
+create function public.mark_payment(p_id uuid, p_paid boolean) returns void
+language sql security invoker set search_path = '' as $$ select private.mark_payment(p_id, p_paid) $$;
+
+-- Agenda com os dados de pagamento.
+drop function public.list_appointments(text, uuid, date, date, text, integer, integer, uuid);
+drop function private.list_appointments(text, uuid, date, date, text, integer, integer, uuid);
+create function private.list_appointments(p_scope text, p_space uuid, p_from date, p_to date, p_status text, p_limit integer, p_offset integer, p_professional uuid)
+returns table (id uuid, establishment_id uuid, space_name text, professional_id uuid, professional_name text, customer_name text, customer_phone text, service_id uuid, service_name text, price_cents integer, starts_at timestamptz, ends_at timestamptz, status text, kind text, timezone text,
+  payment_status text, payment_due_cents integer, payment_claimed_at timestamptz, total_count bigint)
+language plpgsql stable security definer set search_path = '' as $$
+declare v_all boolean := true;
+begin
+  if auth.uid() is null or p_scope not in ('admin', 'space', 'customer') or (p_scope = 'admin' and not private.is_admin())
+    or (p_scope = 'space' and not private.can_access(p_space)) then
+    raise exception 'Agenda não autorizada.' using errcode = '42501';
+  end if;
+  if p_from is null or p_to is null or p_to < p_from or p_to - p_from > 366 then
+    raise exception 'Selecione um período de até 366 dias.' using errcode = '22023';
+  end if;
+  if p_scope = 'space' then v_all := private.is_space_owner(p_space); end if;
+  return query
+  select ce.id, ce.establishment_id, e.name, ce.professional_id, p.display_name, coalesce(pr.display_name, 'Cliente'), pr.phone,
+    ce.service_id, ce.service_name_snapshot, ce.price_cents_snapshot, ce.starts_at, ce.ends_at, ce.status, ce.kind, e.timezone,
+    ce.payment_status, ce.payment_due_cents, ce.payment_claimed_at, count(*) over ()
+  from public.calendar_entries ce
+  join public.establishments e on e.id = ce.establishment_id
+  join public.professionals p on p.id = ce.professional_id
+  left join public.profiles pr on pr.id = ce.customer_id
+  where (p_scope = 'admin' or (p_scope = 'space' and ce.establishment_id = p_space) or (p_scope = 'customer' and ce.customer_id = auth.uid()))
+    and (v_all or private.is_my_professional(ce.professional_id))
+    and (p_professional is null or ce.professional_id = p_professional)
+    and (ce.starts_at at time zone e.timezone)::date between p_from and p_to
+    and (coalesce(p_status, '') = '' or ce.status = p_status or (p_status = 'payment_pending' and ce.payment_status = 'pending' and ce.status = 'confirmed'))
+  order by ce.starts_at desc, ce.id
+  limit least(greatest(p_limit, 1), 50) offset least(greatest(p_offset, 0), 10000);
+end;
+$$;
+create function public.list_appointments(p_scope text, p_space uuid, p_from date, p_to date, p_status text default '', p_limit integer default 20, p_offset integer default 0, p_professional uuid default null)
+returns table (id uuid, establishment_id uuid, space_name text, professional_id uuid, professional_name text, customer_name text, customer_phone text, service_id uuid, service_name text, price_cents integer, starts_at timestamptz, ends_at timestamptz, status text, kind text, timezone text,
+  payment_status text, payment_due_cents integer, payment_claimed_at timestamptz, total_count bigint)
+language sql stable security invoker set search_path = '' as $$
+  select * from private.list_appointments(p_scope, p_space, p_from, p_to, p_status, p_limit, p_offset, p_professional)
+$$;
+
+-- Permissões explícitas.
+revoke all on function
+  private.set_my_avatar(text), public.set_my_avatar(text), private.my_work(), public.my_work(),
+  private.pix_key_valid(text, text),
+  private.space_payment_settings(uuid), public.space_payment_settings(uuid),
+  private.save_space_payment_settings(uuid, boolean, text, text, text, text, integer, text, text),
+  public.save_space_payment_settings(uuid, boolean, text, text, text, text, integer, text, text),
+  private.booking_payment_info(uuid), public.booking_payment_info(uuid),
+  private.claim_payment(uuid), public.claim_payment(uuid), private.mark_payment(uuid, boolean), public.mark_payment(uuid, boolean),
+  private.list_appointments(text, uuid, date, date, text, integer, integer, uuid),
+  public.list_appointments(text, uuid, date, date, text, integer, integer, uuid)
+from public, anon, authenticated;
+grant execute on function
+  private.set_my_avatar(text), public.set_my_avatar(text), private.my_work(), public.my_work(),
+  private.space_payment_settings(uuid), public.space_payment_settings(uuid),
+  private.save_space_payment_settings(uuid, boolean, text, text, text, text, integer, text, text),
+  public.save_space_payment_settings(uuid, boolean, text, text, text, text, integer, text, text),
+  private.booking_payment_info(uuid), public.booking_payment_info(uuid),
+  private.claim_payment(uuid), public.claim_payment(uuid), private.mark_payment(uuid, boolean), public.mark_payment(uuid, boolean),
+  private.list_appointments(text, uuid, date, date, text, integer, integer, uuid),
+  public.list_appointments(text, uuid, date, date, text, integer, integer, uuid)
+to authenticated;
+
+
+-- Migration: 20261129100000_session_security.sql
+-- Segurança de sessão.
+--  1) Ações sensíveis (PIX, equipe, assinaturas) exigem senha confirmada nos últimos 10 minutos.
+--     Conferido no próprio token (claim "amr"), então vale mesmo fora do app.
+--  2) Verificação em duas etapas: quem ativou só tem acesso de dono/funcionário/administração
+--     com o token em nível aal2 (senha + código).
+--  3) Senhas criadas pelo banco (conta do funcionário) seguem a regra de senha forte.
+
+-- Última autenticação forte (senha ou código) do token atual, em segundos desde 1970.
+create function private.last_strong_auth() returns bigint
+language sql stable security definer set search_path = '' as $$
+  select max((item ->> 'timestamp')::bigint)
+  from jsonb_array_elements(coalesce(auth.jwt() -> 'amr', '[]'::jsonb)) item
+  where item ->> 'method' in ('password', 'totp', 'otp', 'recovery');
+$$;
+
+create function private.require_recent_auth() returns void
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then raise exception 'Entre na sua conta.' using errcode = '42501'; end if;
+  if coalesce(private.last_strong_auth(), 0) < extract(epoch from now()) - 600 then
+    raise exception 'REAUTH_REQUIRED: confirme sua senha para continuar.' using errcode = '42501';
+  end if;
+end;
+$$;
+
+-- Duas etapas: se a pessoa tem um fator verificado, o token precisa estar em aal2.
+create function private.mfa_ok() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select auth.uid() is null
+    or coalesce(auth.jwt() ->> 'aal', 'aal1') = 'aal2'
+    or not exists (select 1 from auth.mfa_factors f where f.user_id = auth.uid() and f.status = 'verified');
+$$;
+
+create function private.require_strong_password(p_password text) returns void
+language plpgsql immutable set search_path = '' as $$
+begin
+  if p_password is not null and (char_length(p_password) < 10 or p_password !~ '[a-z]' or p_password !~ '[A-Z]' or p_password !~ '[0-9]') then
+    raise exception 'A senha precisa ter pelo menos 10 caracteres, com letra maiúscula, letra minúscula e número.' using errcode = '22023';
+  end if;
+end;
+$$;
+
+create or replace function private.is_admin() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select auth.uid() is not null and private.mfa_ok()
+    and exists (select 1 from private.platform_admins where user_id = auth.uid());
+$$;
+
+create or replace function private.is_space_owner(p_space uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select auth.uid() is not null and (private.is_admin() or (private.mfa_ok() and exists (
+    select 1 from public.establishment_members
+    where establishment_id = p_space and user_id = auth.uid() and permission = 'owner')));
+$$;
+
+create or replace function private.is_my_professional(p_professional uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select auth.uid() is not null and private.mfa_ok() and exists (
+    select 1 from private.professional_accounts where professional_id = p_professional and user_id = auth.uid());
+$$;
+
+create or replace function private.can_access(p_space uuid, p_write boolean default false) returns boolean
+language plpgsql stable security definer set search_path = '' as $$
+declare v_member boolean;
+begin
+  if auth.uid() is null then return false; end if;
+  if private.is_admin() then return true; end if;
+  if not private.mfa_ok() then return false; end if;
+  v_member := exists (
+    select 1 from public.establishment_members
+    where establishment_id = p_space and user_id = auth.uid()
+      and (not p_write or permission = 'owner')
+  );
+  if v_member and p_write and not private.space_billing_ok(p_space) then
+    raise exception 'O período de uso deste espaço terminou. Regularize a assinatura em Assinatura para voltar a editar.'
+      using errcode = '42501';
+  end if;
+  return v_member;
+end;
+$$;
+
+-- Ações sensíveis: senha confirmada há no máximo 10 minutos.
+create or replace function public.save_space_payment_settings(
+  p_space uuid, p_enabled boolean, p_pix_key_type text, p_pix_key text, p_pix_holder text, p_pix_city text,
+  p_deposit_percent integer, p_whatsapp text, p_instructions text
+) returns void language sql security invoker set search_path = '' as $$
+  select private.require_recent_auth();
+  select private.save_space_payment_settings(p_space, p_enabled, p_pix_key_type, p_pix_key, p_pix_holder, p_pix_city, p_deposit_percent, p_whatsapp, p_instructions);
+$$;
+
+create or replace function public.admin_save_platform_settings(
+  p_trial_days integer, p_grace_days integer, p_plan_name text, p_price_cents integer, p_period_days integer,
+  p_pix_key_type text, p_pix_key text, p_pix_holder text, p_pix_city text, p_instructions text, p_support text
+) returns void language sql security invoker set search_path = '' as $$
+  select private.require_recent_auth();
+  select private.admin_save_platform_settings(p_trial_days, p_grace_days, p_plan_name, p_price_cents, p_period_days,
+    p_pix_key_type, p_pix_key, p_pix_holder, p_pix_city, p_instructions, p_support);
+$$;
+
+create or replace function public.admin_set_billing(p_space uuid, p_action text, p_days integer default null, p_until date default null, p_note text default '')
+returns void language sql security invoker set search_path = '' as $$
+  select private.require_recent_auth();
+  select private.admin_set_billing(p_space, p_action, p_days, p_until, p_note);
+$$;
+
+create or replace function public.give_professional_access(p_professional uuid, p_email text, p_password text default null)
+returns text language sql security invoker set search_path = '' as $$
+  select private.require_recent_auth();
+  select private.require_strong_password(p_password);
+  select private.give_professional_access(p_professional, p_email, p_password);
+$$;
+
+create or replace function public.remove_professional_access(p_professional uuid) returns void
+language sql security invoker set search_path = '' as $$
+  select private.require_recent_auth();
+  select private.remove_professional_access(p_professional);
+$$;
+
+revoke all on function private.last_strong_auth(), private.require_recent_auth(), private.mfa_ok(),
+  private.require_strong_password(text) from public, anon, authenticated;
+grant execute on function private.require_recent_auth(), private.require_strong_password(text), private.mfa_ok()
+  to authenticated;
+grant execute on function private.mfa_ok() to anon;
+
+
+-- Migration: 20261129110000_login_lockout.sql
+-- Bloqueio por tentativas: 5 senhas erradas seguidas na mesma conta bloqueiam o login por 2 minutos.
+-- Feito pelo hook "Password Verification Attempt" do Supabase Auth: roda no servidor de login,
+-- então vale para qualquer tentativa (app, API ou script). Ver [auth.hook.password_verification_attempt].
+
+create table private.login_attempts (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  failures integer not null default 0,
+  last_failure_at timestamptz,
+  locked_until timestamptz
+);
+alter table private.login_attempts enable row level security;
+revoke all on private.login_attempts from public, anon, authenticated;
+
+create function private.hook_password_verification_attempt(event jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_user uuid := (event ->> 'user_id')::uuid;
+  v_valid boolean := coalesce((event ->> 'valid')::boolean, false);
+  v_row private.login_attempts;
+  v_max constant integer := 5;
+  v_lock constant interval := interval '2 minutes';
+  v_window constant interval := interval '15 minutes'; -- erros dentro desta janela somam
+begin
+  select * into v_row from private.login_attempts where user_id = v_user for update;
+
+  -- Conta bloqueada: recusa mesmo com a senha certa até o fim do bloqueio (2 minutos).
+  if v_row.locked_until is not null and v_row.locked_until > now() then
+    return jsonb_build_object(
+      'decision', 'reject',
+      'message', 'Muitas tentativas de senha. Por segurança, esta conta está bloqueada por 2 minutos. Tente de novo em seguida.',
+      'should_logout_user', false);
+  end if;
+
+  if v_valid then
+    delete from private.login_attempts where user_id = v_user;
+    return jsonb_build_object('decision', 'continue');
+  end if;
+
+  -- Senha errada: conta a falha (zera a contagem se a última foi há mais de 15 minutos ou após um bloqueio).
+  insert into private.login_attempts (user_id, failures, last_failure_at, locked_until)
+  values (v_user, 1, now(), null)
+  on conflict (user_id) do update set
+    failures = case
+      when private.login_attempts.last_failure_at < now() - v_window or private.login_attempts.locked_until is not null then 1
+      else private.login_attempts.failures + 1 end,
+    last_failure_at = now(),
+    locked_until = null
+  returning * into v_row;
+
+  if v_row.failures >= v_max then
+    update private.login_attempts set locked_until = now() + v_lock where user_id = v_user;
+    return jsonb_build_object(
+      'decision', 'reject',
+      'message', 'Muitas tentativas de senha. Por segurança, esta conta está bloqueada por 2 minutos. Tente de novo em seguida.',
+      'should_logout_user', false);
+  end if;
+  return jsonb_build_object('decision', 'continue');
+end;
+$$;
+
+-- Só o servidor de login (supabase_auth_admin) chama o hook (no schema private, fora da API).
+grant usage on schema private to supabase_auth_admin;
+grant select, insert, update, delete on private.login_attempts to supabase_auth_admin;
+revoke all on function private.hook_password_verification_attempt(jsonb) from public, anon, authenticated;
+grant execute on function private.hook_password_verification_attempt(jsonb) to supabase_auth_admin;
+
+
+-- Migration: 20261129120000_work_agenda.sql
+-- "Minha agenda" de quem trabalha em mais de um espaço: escopo 'work' traz os atendimentos
+-- de todos os profissionais ligados à conta (private.professional_accounts), em qualquer espaço.
+create or replace function private.list_appointments(p_scope text, p_space uuid, p_from date, p_to date, p_status text, p_limit integer, p_offset integer, p_professional uuid)
+returns table (id uuid, establishment_id uuid, space_name text, professional_id uuid, professional_name text, customer_name text, customer_phone text, service_id uuid, service_name text, price_cents integer, starts_at timestamptz, ends_at timestamptz, status text, kind text, timezone text,
+  payment_status text, payment_due_cents integer, payment_claimed_at timestamptz, total_count bigint)
+language plpgsql stable security definer set search_path = '' as $$
+declare v_all boolean := true;
+begin
+  if auth.uid() is null or p_scope not in ('admin', 'space', 'customer', 'work') or (p_scope = 'admin' and not private.is_admin())
+    or (p_scope = 'space' and not private.can_access(p_space)) then
+    raise exception 'Agenda não autorizada.' using errcode = '42501';
+  end if;
+  if p_from is null or p_to is null or p_to < p_from or p_to - p_from > 366 then
+    raise exception 'Selecione um período de até 366 dias.' using errcode = '22023';
+  end if;
+  if p_scope = 'space' then v_all := private.is_space_owner(p_space); end if;
+  return query
+  select ce.id, ce.establishment_id, e.name, ce.professional_id, p.display_name, coalesce(pr.display_name, 'Cliente'), pr.phone,
+    ce.service_id, ce.service_name_snapshot, ce.price_cents_snapshot, ce.starts_at, ce.ends_at, ce.status, ce.kind, e.timezone,
+    ce.payment_status, ce.payment_due_cents, ce.payment_claimed_at, count(*) over ()
+  from public.calendar_entries ce
+  join public.establishments e on e.id = ce.establishment_id
+  join public.professionals p on p.id = ce.professional_id
+  left join public.profiles pr on pr.id = ce.customer_id
+  where (p_scope = 'admin' or (p_scope = 'space' and ce.establishment_id = p_space) or (p_scope = 'customer' and ce.customer_id = auth.uid())
+      or (p_scope = 'work' and private.is_my_professional(ce.professional_id)))
+    and (v_all or private.is_my_professional(ce.professional_id))
+    and (p_professional is null or ce.professional_id = p_professional)
+    and (ce.starts_at at time zone e.timezone)::date between p_from and p_to
+    and (coalesce(p_status, '') = '' or ce.status = p_status or (p_status = 'payment_pending' and ce.payment_status = 'pending' and ce.status = 'confirmed'))
+  order by ce.starts_at desc, ce.id
+  limit least(greatest(p_limit, 1), 50) offset least(greatest(p_offset, 0), 10000);
+end;
+$$;
+
+
+-- Migration: 20261129130000_hours_conflict_across_spaces.sql
+-- Uma mesma pessoa pode trabalhar em vários espaços (um profissional por espaço,
+-- ligados à mesma conta em private.professional_accounts). O expediente de um
+-- espaço não pode coincidir com o de outro: a pessoa não está em dois lugares ao mesmo tempo.
+-- A regra vale ao salvar horários, ao ligar a conta a um novo espaço e ao reativar o profissional.
+-- Profissionais inativos não contam (não recebem reservas).
+
+create function private.weekday_label(p_weekday integer)
+returns text language sql immutable set search_path = '' as $$
+  select (array['domingo','segunda-feira','terça-feira','quarta-feira','quinta-feira','sexta-feira','sábado'])[p_weekday + 1];
+$$;
+
+create function private.minute_label(p_minute integer)
+returns text language sql immutable set search_path = '' as $$
+  select lpad((p_minute / 60)::text, 2, '0') || ':' || lpad((p_minute % 60)::text, 2, '0');
+$$;
+
+-- Confere todo o expediente do profissional contra os outros vínculos da mesma conta.
+create function private.assert_no_hours_conflict(p_professional uuid)
+returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_user uuid;
+  v_conflict record;
+begin
+  select user_id into v_user from private.professional_accounts where professional_id = p_professional;
+  if v_user is null then
+    return;
+  end if;
+  if not coalesce((select active from public.professionals where id = p_professional), false) then
+    return;
+  end if;
+  -- Serializa alterações da mesma pessoa feitas ao mesmo tempo em espaços diferentes.
+  perform pg_advisory_xact_lock(hashtextextended('hours:' || v_user::text, 0));
+
+  select e.name, w.weekday, w.start_minute, w.end_minute
+    into v_conflict
+  from public.weekly_availability mine
+  join private.professional_accounts pa on pa.user_id = v_user and pa.professional_id <> p_professional
+  join public.professionals p on p.id = pa.professional_id and p.active
+  join public.weekly_availability w on w.professional_id = pa.professional_id
+    and w.weekday = mine.weekday
+    and w.start_minute < mine.end_minute
+    and mine.start_minute < w.end_minute
+  join public.establishments e on e.id = w.establishment_id
+  where mine.professional_id = p_professional
+  order by w.weekday, w.start_minute
+  limit 1;
+
+  if found then
+    raise exception 'Conflito de horário: esta pessoa já tem expediente em "%" na % das % às %. Escolha outro horário.',
+      v_conflict.name, private.weekday_label(v_conflict.weekday),
+      private.minute_label(v_conflict.start_minute), private.minute_label(v_conflict.end_minute)
+      using errcode = 'P0001';
+  end if;
+end;
+$$;
+
+create function private.check_hours_on_availability()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.assert_no_hours_conflict(new.professional_id);
+  return null;
+end;
+$$;
+
+create function private.check_hours_on_account()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.assert_no_hours_conflict(new.professional_id);
+  return null;
+end;
+$$;
+
+create function private.check_hours_on_reactivation()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.assert_no_hours_conflict(new.id);
+  return null;
+end;
+$$;
+
+revoke all on function private.weekday_label(integer), private.minute_label(integer),
+  private.assert_no_hours_conflict(uuid), private.check_hours_on_availability(),
+  private.check_hours_on_account(), private.check_hours_on_reactivation()
+  from public, anon, authenticated;
+
+create trigger weekly_availability_no_conflict
+after insert or update on public.weekly_availability
+for each row execute function private.check_hours_on_availability();
+
+create trigger professional_accounts_no_conflict
+after insert or update of user_id, professional_id on private.professional_accounts
+for each row execute function private.check_hours_on_account();
+
+create trigger professionals_reactivation_no_conflict
+after update of active on public.professionals
+for each row when (new.active and not old.active)
+execute function private.check_hours_on_reactivation();
+
+
+-- Migration: 20261129140000_customer_payments_admin_gate.sql
+-- Pagamento dos clientes pelo PIX passa a depender de liberação da administração.
+-- Nada é apagado: as configurações já feitas pelos donos ficam guardadas e voltam
+-- a valer quando a administração habilitar o espaço.
+-- Enquanto não habilitado: o dono não configura, o cliente não vê PIX e a reserva
+-- é confirmada normalmente, sem pagamento pendente.
+
+alter table private.space_payment_settings
+  add column allowed boolean not null default false,
+  add column allowed_at timestamptz,
+  add column allowed_by uuid references auth.users(id) on delete set null;
+
+-- Reservas que aguardavam pagamento viram confirmadas normais.
+update public.calendar_entries
+set payment_status = null, payment_due_cents = null, payment_claimed_at = null
+where payment_status = 'pending';
+
+create function private.payments_allowed(p_space uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select coalesce((select allowed from private.space_payment_settings where establishment_id = p_space), false);
+$$;
+
+-- Painel do espaço: se o item de cobrança aparece.
+create function private.space_payments_allowed(p_space uuid) returns boolean
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not private.can_access(p_space) then raise exception 'Sem acesso a este espaço.' using errcode = '42501'; end if;
+  return private.payments_allowed(p_space);
+end;
+$$;
+create function public.space_payments_allowed(p_space uuid) returns boolean
+language sql stable security invoker set search_path = '' as $$ select private.space_payments_allowed(p_space) $$;
+
+create or replace function private.space_payment_settings(p_space uuid) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not private.is_space_owner(p_space) then raise exception 'Somente o dono do espaço vê a cobrança.' using errcode = '42501'; end if;
+  if not private.payments_allowed(p_space) then
+    raise exception 'O pagamento pelo PIX ainda não foi liberado para este espaço.' using errcode = '42501';
+  end if;
+  return (select to_jsonb(s) - 'establishment_id' - 'allowed' - 'allowed_at' - 'allowed_by'
+      from private.space_payment_settings s where s.establishment_id = p_space);
+end;
+$$;
+
+create or replace function private.save_space_payment_settings(
+  p_space uuid, p_enabled boolean, p_pix_key_type text, p_pix_key text, p_pix_holder text, p_pix_city text,
+  p_deposit_percent integer, p_whatsapp text, p_instructions text
+) returns void language plpgsql security definer set search_path = '' as $$
+declare v_key text := btrim(coalesce(p_pix_key, '')); v_whats text := regexp_replace(coalesce(p_whatsapp, ''), '\D', '', 'g');
+begin
+  if not private.is_space_owner(p_space) or not private.can_access(p_space, true) then
+    raise exception 'Somente o dono do espaço altera a cobrança.' using errcode = '42501';
+  end if;
+  if not private.payments_allowed(p_space) then
+    raise exception 'O pagamento pelo PIX ainda não foi liberado para este espaço.' using errcode = '42501';
+  end if;
+  if v_whats <> '' and v_whats !~ '^55' then v_whats := '55' || v_whats; end if;
+  if v_key <> '' and not private.pix_key_valid(p_pix_key_type, v_key) then
+    raise exception 'Chave PIX inválida para o tipo escolhido.' using errcode = '22023';
+  end if;
+  if coalesce(p_enabled, false) and (v_key = '' or char_length(btrim(coalesce(p_pix_holder, ''))) < 2 or char_length(btrim(coalesce(p_pix_city, ''))) < 2) then
+    raise exception 'Para cobrar pelo PIX, preencha a chave, o favorecido e a cidade.' using errcode = '22023';
+  end if;
+  if v_whats <> '' and v_whats !~ '^55\d{10,11}$' then raise exception 'WhatsApp inválido. Use DDD + número.' using errcode = '22023'; end if;
+  if p_deposit_percent is null or p_deposit_percent not between 0 and 100 then raise exception 'Percentual de 0 a 100.' using errcode = '22023'; end if;
+  update private.space_payment_settings set enabled = coalesce(p_enabled, false),
+    pix_key_type = case when v_key = '' then '' else p_pix_key_type end, pix_key = v_key,
+    pix_holder = left(btrim(coalesce(p_pix_holder, '')), 25), pix_city = left(btrim(coalesce(p_pix_city, '')), 15),
+    deposit_percent = p_deposit_percent, whatsapp = v_whats, instructions = left(coalesce(p_instructions, ''), 500),
+    updated_at = now()
+  where establishment_id = p_space;
+  perform private.audit('payment.settings', p_space, p_space);
+end;
+$$;
+
+-- Cliente só vê o PIX de espaço liberado e com a cobrança ligada.
+create or replace function private.booking_payment_info(p_space uuid) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select case when auth.uid() is null then null else (
+    select jsonb_build_object('enabled', true, 'pix_key_type', s.pix_key_type, 'pix_key', s.pix_key, 'pix_holder', s.pix_holder,
+      'pix_city', s.pix_city, 'deposit_percent', s.deposit_percent, 'whatsapp', s.whatsapp, 'instructions', s.instructions)
+    from private.space_payment_settings s
+    where s.establishment_id = p_space and s.allowed and s.enabled and s.pix_key <> '') end;
+$$;
+
+create or replace function private.book_checked(p_professional uuid, p_service uuid, p_starts_at timestamptz, p_key uuid, p_expected_price integer, p_expected_duration integer)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare s public.services; v_id uuid; v_pay private.space_payment_settings;
+begin
+  if auth.uid() is null or p_key is null then raise exception 'Entre na sua conta para agendar.' using errcode = '42501'; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(auth.uid()::text || p_key::text, 0));
+  if exists (select 1 from public.calendar_entries where customer_id = auth.uid() and idempotency_key = p_key) then
+    return private.book_appointment(p_professional, p_service, p_starts_at, p_key);
+  end if;
+  if not private.space_billing_ok((select establishment_id from public.professionals where id = p_professional)) then
+    raise exception 'Este espaço não está recebendo agendamentos no momento.' using errcode = '22023';
+  end if;
+  perform 1 from public.professionals where id = p_professional for update;
+  select * into s from public.services where id = p_service for share;
+  if s.id is null or p_expected_price is distinct from s.price_cents or p_expected_duration is distinct from s.duration_minutes + s.buffer_minutes then
+    raise exception 'O preço ou a duração mudou. Atualize os serviços antes de confirmar.' using errcode = '22023';
+  end if;
+  v_id := private.book_appointment(p_professional, p_service, p_starts_at, p_key);
+  -- Espaço liberado que cobra pelo PIX: o horário fica reservado aguardando o pagamento.
+  select * into v_pay from private.space_payment_settings
+  where establishment_id = s.establishment_id and allowed and enabled and pix_key <> '';
+  if v_pay.establishment_id is not null and s.price_cents > 0 then
+    update public.calendar_entries set payment_status = 'pending',
+      payment_due_cents = case when v_pay.deposit_percent in (0, 100) then s.price_cents
+        else round(s.price_cents * v_pay.deposit_percent / 100.0)::integer end
+    where id = v_id and payment_status is null;
+  end if;
+  return v_id;
+end;
+$$;
+
+create or replace function private.mark_payment(p_id uuid, p_paid boolean) returns void
+language plpgsql security definer set search_path = '' as $$
+declare v_space uuid;
+begin
+  select establishment_id into v_space from public.calendar_entries where id = p_id and payment_status is not null for update;
+  if v_space is null then raise exception 'Este agendamento não tem pagamento pelo PIX.' using errcode = '22023'; end if;
+  if not private.is_space_owner(v_space) or not private.can_access(v_space, true) then
+    raise exception 'Somente o dono do espaço confirma pagamentos.' using errcode = '42501';
+  end if;
+  if not private.payments_allowed(v_space) then
+    raise exception 'O pagamento pelo PIX não está liberado para este espaço.' using errcode = '42501';
+  end if;
+  update public.calendar_entries set
+    payment_status = case when p_paid then 'paid' else 'pending' end,
+    payment_confirmed_at = case when p_paid then now() end
+  where id = p_id;
+  perform private.audit(case when p_paid then 'payment.confirmed' else 'payment.reopened' end, p_id, v_space);
+end;
+$$;
+
+-- Administração: espaços e liberação do PIX para clientes.
+create function private.admin_payment_spaces(p_query text, p_allowed text, p_limit integer, p_offset integer)
+returns table (id uuid, name text, city text, owner_name text, owner_email text, allowed boolean,
+  configured boolean, enabled boolean, allowed_at timestamptz, total_count bigint)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not private.is_admin() then raise exception 'Acesso exclusivo da administração Zelupia.' using errcode = '42501'; end if;
+  return query
+  with rows as (
+    select e.id, e.name, e.city,
+      (select p.display_name from public.establishment_members m join public.profiles p on p.id = m.user_id
+        where m.establishment_id = e.id and m.permission = 'owner' order by m.created_at limit 1) as owner_name,
+      (select u.email::text from public.establishment_members m join auth.users u on u.id = m.user_id
+        where m.establishment_id = e.id and m.permission = 'owner' order by m.created_at limit 1) as owner_email,
+      coalesce(s.allowed, false) as allowed, coalesce(s.pix_key, '') <> '' as configured,
+      coalesce(s.enabled, false) as enabled, s.allowed_at
+    from public.establishments e
+    left join private.space_payment_settings s on s.establishment_id = e.id
+  )
+  select r.*, count(*) over () from rows r
+  where (coalesce(p_query, '') = '' or position(lower(left(p_query, 120)) in lower(r.name || ' ' || coalesce(r.owner_name, '') || ' ' || coalesce(r.owner_email, ''))) > 0)
+    and (coalesce(p_allowed, '') = '' or (p_allowed = 'yes' and r.allowed) or (p_allowed = 'no' and not r.allowed))
+  order by r.allowed desc, r.name, r.id
+  limit least(greatest(p_limit, 1), 50) offset least(greatest(p_offset, 0), 10000);
+end;
+$$;
+create function public.admin_payment_spaces(p_query text default '', p_allowed text default '', p_limit integer default 20, p_offset integer default 0)
+returns table (id uuid, name text, city text, owner_name text, owner_email text, allowed boolean,
+  configured boolean, enabled boolean, allowed_at timestamptz, total_count bigint)
+language sql stable security invoker set search_path = '' as $$ select * from private.admin_payment_spaces(p_query, p_allowed, p_limit, p_offset) $$;
+
+create function private.admin_set_payments_allowed(p_space uuid, p_allowed boolean) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not private.is_admin() then raise exception 'Acesso exclusivo da administração Zelupia.' using errcode = '42501'; end if;
+  if p_allowed is null or not exists (select 1 from public.establishments where id = p_space) then
+    raise exception 'Espaço não encontrado.' using errcode = '22023';
+  end if;
+  insert into private.space_payment_settings (establishment_id) values (p_space) on conflict (establishment_id) do nothing;
+  update private.space_payment_settings set allowed = p_allowed,
+    allowed_at = case when p_allowed then now() end,
+    allowed_by = case when p_allowed then auth.uid() end
+  where establishment_id = p_space;
+  if not p_allowed then
+    -- Reservas aguardando pagamento desse espaço viram confirmadas normais.
+    update public.calendar_entries
+    set payment_status = null, payment_due_cents = null, payment_claimed_at = null
+    where establishment_id = p_space and payment_status = 'pending';
+  end if;
+  perform private.audit(case when p_allowed then 'payment.allowed' else 'payment.disallowed' end, p_space, p_space);
+end;
+$$;
+create function public.admin_set_payments_allowed(p_space uuid, p_allowed boolean) returns void
+language sql security invoker set search_path = '' as $$
+  select private.require_recent_auth();
+  select private.admin_set_payments_allowed(p_space, p_allowed);
+$$;
+
+revoke all on function
+  private.payments_allowed(uuid),
+  private.space_payments_allowed(uuid), public.space_payments_allowed(uuid),
+  private.admin_payment_spaces(text, text, integer, integer), public.admin_payment_spaces(text, text, integer, integer),
+  private.admin_set_payments_allowed(uuid, boolean), public.admin_set_payments_allowed(uuid, boolean)
+from public, anon, authenticated;
+grant execute on function
+  private.space_payments_allowed(uuid), public.space_payments_allowed(uuid),
+  private.admin_payment_spaces(text, text, integer, integer), public.admin_payment_spaces(text, text, integer, integer),
+  private.admin_set_payments_allowed(uuid, boolean), public.admin_set_payments_allowed(uuid, boolean)
+to authenticated;
+
 COMMIT;

@@ -34,6 +34,14 @@ RPCs públicas são SECURITY INVOKER; as implementações privilegiadas residem 
 - Cancelamento/remarcação online respeitam antecedência configurável (padrão 120 minutos); gestor pode cancelar para resolver a operação. Concluir exige gestor e término no passado. Cliente não muda preço, dono ou status arbitrariamente.
 - Profissional/serviço com histórico é inativado, não excluído. Vínculo usado por histórico não pode ser removido.
 
+## Teste grátis e assinatura
+
+- `private.platform_settings` (linha única): dias de teste, tolerância, plano, valor, período e dados do PIX.
+- `private.space_billing`: situação de cada espaço (`trial`, `active`, `suspended`), fim do teste, pago até, último pagamento e observação interna. Criada automaticamente por trigger ao cadastrar um espaço.
+- `private.billing_state(espaço)` calcula a situação (`trial`, `trial_ending`, `trial_expired`, `active`, `due_soon`, `overdue`, `expired`, `suspended`) e se o espaço está bloqueado.
+- Espaço bloqueado: fora do catálogo (política `establishments_public_read`), sem horários (`public_slots`) nem reservas (`book_checked`), e escrita do painel recusada em `can_access(..., true)`. A administração continua podendo editar.
+- RPCs: `trial_offer`, `space_billing` (membros do espaço) e `admin_platform_settings`, `admin_save_platform_settings`, `admin_billing_list`, `admin_set_billing` (administração).
+
 ## SQL e reproducibilidade
 
 Migrations versionadas em supabase/migrations; tipos gerados por npm run db:types. Não alterar migrations já aplicadas: criar outra com o CLI. Seed determinístico sem contas ou senhas, ON CONFLICT DO NOTHING e exemplos aprovados explicitamente. Não sobrescreve dados existentes.

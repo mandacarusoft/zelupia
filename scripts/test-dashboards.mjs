@@ -179,10 +179,10 @@ try {
     }),
   );
   await success(
-    owner.rpc('manage_member', {
-      p_space: spaceId,
+    // Conta existente ligada como Funcionário ao profissional (sem senha provisória).
+    owner.rpc('give_professional_access', {
+      p_professional: professionalId,
       p_email: (await viewer.auth.getUser()).data.user.email,
-      p_permission: 'viewer',
     }),
   );
   assert.equal(
@@ -217,16 +217,15 @@ try {
   );
   assert.equal(
     (
-      await viewer.rpc('manage_member', {
-        p_space: spaceId,
+      await viewer.rpc('give_professional_access', {
+        p_professional: professionalId,
         p_email: (await alpha.auth.getUser()).data.user.email,
-        p_permission: 'manager',
       })
     ).error?.code,
     '42501',
   );
   console.log(
-    'Espaços: aprovação, catálogo, profissionais, expediente, acesso de consulta e isolamento entre empresas verificados.',
+    'Espaços: aprovação, catálogo, profissionais, expediente, acesso de funcionário e isolamento entre empresas verificados.',
   );
 
   const slots = await success(

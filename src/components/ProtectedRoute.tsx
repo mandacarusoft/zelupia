@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../features/auth/auth-context';
+import { MfaSetup } from '../features/auth/MfaSetup';
 
 export function ProtectedRoute({ children, admin = false }: { children: ReactNode; admin?: boolean }) {
   const auth = useAuth();
@@ -14,6 +15,12 @@ export function ProtectedRoute({ children, admin = false }: { children: ReactNod
   if (!auth.session)
     return <Navigate to={`/entrar?voltar=${encodeURIComponent(location.pathname + location.search)}`} replace />;
   if (auth.recovery) return <Navigate to="/redefinir-senha" replace />;
+  // Duas etapas: entrou só com a senha, falta o código.
+  if (auth.mfaPending && location.pathname !== '/verificacao')
+    return <Navigate to={`/verificacao?voltar=${encodeURIComponent(location.pathname + location.search)}`} replace />;
+  // Conta criada pelo dono do espaço: troca a senha provisória antes de qualquer coisa.
+  if (auth.session.user.user_metadata?.must_change_password === true && location.pathname !== '/primeiro-acesso')
+    return <Navigate to="/primeiro-acesso" replace />;
   if (auth.accessError)
     return (
       <div className="empty-state" role="alert">
@@ -22,6 +29,15 @@ export function ProtectedRoute({ children, admin = false }: { children: ReactNod
         <button className="primary-button" onClick={auth.refreshAccess}>
           Tentar novamente
         </button>
+      </div>
+    );
+  // A administração da plataforma exige verificação em duas etapas.
+  if (admin && auth.access.some((access) => access.is_admin) && !auth.hasMfa)
+    return (
+      <div className="empty-state security-required">
+        <h1>Proteja a administração</h1>
+        <p>Para acessar a administração da Zelupia, ative a verificação em duas etapas.</p>
+        <MfaSetup required />
       </div>
     );
   if (admin && !auth.access.some((access) => access.is_admin))

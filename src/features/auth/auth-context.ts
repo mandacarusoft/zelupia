@@ -8,8 +8,13 @@ export type AuthState = {
   access: Access[];
   accessError: string;
   recovery: boolean;
+  /** Conta com verificação em duas etapas ativada. */
+  hasMfa: boolean;
+  /** Entrou só com a senha e ainda falta o código das duas etapas. */
+  mfaPending: boolean;
   refreshAccess: () => void;
-  signOut: () => Promise<void>;
+  /** scope 'global' desconecta todos os aparelhos; 'others' todos menos este. */
+  signOut: (scope?: 'local' | 'global' | 'others') => Promise<void>;
 };
 export const AuthContext = createContext<AuthState | null>(null);
 export function useAuth() {

@@ -1,14 +1,19 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight, Building2, CalendarDays, LayoutDashboard, LogOut, ShieldCheck, UserRound } from 'lucide-react';
+import { ArrowRight, Building2, CalendarDays, LayoutDashboard, LogOut, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../auth/auth-context';
 import { useRemote } from '../../lib/useRemote';
 import { requireSupabase } from '../../lib/supabase';
 import { friendlyError } from '../../lib/errors';
 import { RemoteState } from '../../components/RemoteState';
+import { formatPhone } from '../../lib/masks';
+import { useTrialOffer } from '../billing/useSpaceBilling';
+import { ProfileAvatar } from './ProfileAvatar';
+import { MfaSetup } from '../auth/MfaSetup';
 
 export function ProfilePage() {
   const auth = useAuth();
+  const trial = useTrialOffer();
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -16,7 +21,7 @@ export function ProfilePage() {
   const profile = useRemote(`profile:${auth.session?.user.id}`, async (signal) => {
     const result = await requireSupabase()
       .from('profiles')
-      .select('id,display_name,phone,created_at')
+      .select('id,display_name,phone,created_at,avatar_path')
       .eq('id', auth.session!.user.id)
       .abortSignal(signal)
       .maybeSingle();
@@ -45,6 +50,15 @@ export function ProfilePage() {
       setBusy(false);
     }
   }
+  const [confirmAll, setConfirmAll] = useState(false);
+  async function signOutEverywhere() {
+    try {
+      await auth.signOut('global');
+      navigate('/entrar');
+    } catch (cause) {
+      setError(friendlyError(cause));
+    }
+  }
   async function signOut() {
     try {
       await auth.signOut();
@@ -56,9 +70,12 @@ export function ProfilePage() {
   return (
     <section className="account-page">
       <div className="account-heading">
-        <span className="account-avatar">
-          <UserRound size={27} />
-        </span>
+        <ProfileAvatar
+          userId={auth.session!.user.id}
+          path={profile.data?.avatar_path ?? null}
+          name={profile.data?.display_name ?? ''}
+          changed={profile.reload}
+        />
         <div>
           <span className="eyebrow">SEU ESPAÇO NA ZELUPIA</span>
           <h1>
@@ -96,7 +113,10 @@ export function ProfilePage() {
                 <input
                   name="phone"
                   type="tel"
-                  defaultValue={profile.data?.phone ?? ''}
+                  data-validate="phone"
+                  data-mask="phone"
+                  inputMode="numeric"
+                  defaultValue={formatPhone(profile.data?.phone ?? '')}
                   minLength={8}
                   maxLength={30}
                   autoComplete="tel"
@@ -144,8 +164,14 @@ export function ProfilePage() {
             <Link className="account-link" to="/painel">
               <Building2 />
               <span>
-                <strong>Painel do meu espaço</strong>
-                <small>Agenda, equipe e serviços</small>
+                <strong>
+                  {auth.access.some((item) => item.permission === 'owner') ? 'Painel do meu espaço' : 'Meu trabalho'}
+                </strong>
+                <small>
+                  {auth.access.some((item) => item.permission === 'owner')
+                    ? 'Agenda, equipe e serviços'
+                    : 'Minha agenda e meus horários'}
+                </small>
               </span>
               <ArrowRight size={18} />
             </Link>
@@ -154,7 +180,11 @@ export function ProfilePage() {
             <Building2 />
             <span>
               <strong>Tenho um espaço</strong>
-              <small>Cadastre seu negócio na Zelupia</small>
+              <small>
+                {trial.data
+                  ? `Teste grátis por ${trial.data.trial_days} dias. Cadastre seu negócio na Zelupia`
+                  : 'Cadastre seu negócio na Zelupia'}
+              </small>
             </span>
             <ArrowRight size={18} />
           </Link>
@@ -168,6 +198,30 @@ export function ProfilePage() {
           <button className="text-button danger-text" onClick={signOut}>
             <LogOut size={17} /> Sair da minha conta
           </button>
+          <section className="surface security-panel" id="seguranca">
+            <h2>Segurança</h2>
+            <MfaSetup />
+            <div>
+              <h3>Aparelhos conectados</h3>
+              <p className="field-caption">
+                Esqueceu a conta aberta em outro celular ou computador? Desconecte todos de uma vez.
+              </p>
+              {confirmAll ? (
+                <div className="row-actions">
+                  <button className="danger-button" onClick={() => void signOutEverywhere()}>
+                    Sair de todos os aparelhos
+                  </button>
+                  <button className="text-button" onClick={() => setConfirmAll(false)}>
+                    Voltar
+                  </button>
+                </div>
+              ) : (
+                <button className="secondary-button" onClick={() => setConfirmAll(true)}>
+                  <LogOut size={16} /> Sair de todos os aparelhos
+                </button>
+              )}
+            </div>
+          </section>
         </div>
       </div>
     </section>

@@ -1,5 +1,6 @@
-import { CalendarDays, House, Search, UserRound } from 'lucide-react';
+import { BriefcaseBusiness, Building2, CalendarDays, House, Search, UserRound } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
+import { useAuth } from '../features/auth/auth-context';
 
 const links = [
   { to: '/', label: 'Início', icon: House },
@@ -8,12 +9,27 @@ const links = [
   { to: '/perfil', label: 'Perfil', icon: UserRound },
 ];
 export function Navigation({ desktop = false }: { desktop?: boolean }) {
+  const auth = useAuth();
+  // Só aparece depois que a pessoa tem um espaço (dono) ou foi ligada a uma equipe (funcionário).
+  const owner = auth.access.some((item) => item.permission === 'owner');
+  const staff = auth.access.some((item) => item.permission === 'staff');
+  // No computador o atalho fica só no link roxo do cabeçalho; no celular, no menu de baixo.
+  const items = [
+    ...links,
+    ...(desktop
+      ? []
+      : owner
+        ? [{ to: '/painel', label: 'Sou um espaço', icon: Building2 }]
+        : staff
+          ? [{ to: '/painel', label: 'Meu trabalho', icon: BriefcaseBusiness }]
+          : []),
+  ];
   return (
     <nav
       className={desktop ? 'desktop-nav' : 'bottom-nav'}
       aria-label={desktop ? 'Navegação principal' : 'Navegação móvel'}
     >
-      {links.map(({ to, label, icon: Icon }) => (
+      {items.map(({ to, label, icon: Icon }) => (
         <NavLink
           end={to === '/'}
           key={to}
