@@ -524,10 +524,14 @@ h1 {
 }
 .establishment-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* Quebra automática: cada card tem no mínimo 260px e desce para a linha de baixo quando falta espaço. */
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
   gap: 20px;
 }
 .establishment-card {
+  /* Coluna: o rodapé (preço + Ver serviços) fica sempre no fim do card, alinhado entre os cards da linha. */
+  display: flex;
+  flex-direction: column;
   background: white;
   border: 1px solid #ece7f1;
   border-radius: 15px;
@@ -576,6 +580,9 @@ h1 {
 }
 .card-body {
   padding: 18px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
 }
 .card-title {
   display: flex;
@@ -619,7 +626,9 @@ h1 {
   margin: 0 0 16px;
 }
 .card-footer {
+  margin-top: auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -637,6 +646,7 @@ h1 {
 }
 .availability {
   display: inline-flex;
+  white-space: nowrap;
   align-items: center;
   gap: 5px;
   padding: 6px 8px;
@@ -1095,7 +1105,6 @@ h1 {
     display: block;
   }
   .establishment-grid {
-    grid-template-columns: 1fr;
     gap: 16px;
   }
   .card-photo {
@@ -1451,9 +1460,8 @@ button:disabled {
   min-width: 0;
 }
 .card-title-name h3 {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
 }
 .detail-hero {
   margin-bottom: 30px;

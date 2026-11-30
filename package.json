@@ -25,6 +25,7 @@
     "admin:grant": "node scripts/superadmin.mjs definir",
     "superadmin": "node scripts/superadmin.mjs",
     "diagnostico:pix": "node scripts/diagnose-pix.mjs",
+    "diagnostico:agenda": "node scripts/diagnose-agenda.mjs",
     "db:export": "node scripts/export-sql.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

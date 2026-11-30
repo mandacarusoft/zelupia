@@ -160,9 +160,21 @@ select throws_ok($$select public.save_space_address('e1000000-0000-4000-8000-000
 select throws_ok($$select public.save_space_address('e1000000-0000-4000-8000-000000000002','60110000','CE','Fortaleza','2304400','Centro','Rua A','1')$$,'42501',null,'Não altera endereço de outro espaço');
 reset role;
 
--- PIX do espaço com sinal.
+-- PIX do espaço com sinal: depende de liberação da administração.
 set local role authenticated;
 select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000003',true);
+select is(public.space_payments_allowed('e1000000-0000-4000-8000-000000000001'),false,'PIX dos clientes começa desligado');
+select throws_ok($$select public.save_space_payment_settings('e1000000-0000-4000-8000-000000000001',true,'email','pix@barbearia.invalid','Barbearia Estilo','Cidade',50,'','')$$,'42501',null,'Sem liberação o dono não configura o PIX');
+select throws_ok($$select public.space_payment_settings('e1000000-0000-4000-8000-000000000001')$$,'42501',null,'Sem liberação o dono não abre a cobrança');
+select throws_ok($$select public.admin_set_payments_allowed('e1000000-0000-4000-8000-000000000001',true)$$,'42501',null,'Dono não libera o próprio PIX');
+reset role;
+insert into private.platform_admins(user_id) values ('a0000000-0000-4000-8000-000000000005') on conflict do nothing;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000005',true);
+select lives_ok($$select public.admin_set_payments_allowed('e1000000-0000-4000-8000-000000000001',true)$$,'Administração libera o PIX do espaço');
+select is((select allowed from public.admin_payment_spaces('Barbearia Estilo') where id='e1000000-0000-4000-8000-000000000001'),true,'Lista da administração mostra o espaço liberado');
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000003',true);
+select is(public.space_payments_allowed('e1000000-0000-4000-8000-000000000001'),true,'Dono vê que o PIX foi liberado');
 select throws_ok($$select public.save_space_payment_settings('e1000000-0000-4000-8000-000000000001',true,'cpf','123','Barbearia','Cidade',50,'88999998888','')$$,'22023',null,'Chave PIX do espaço é validada');
 select lives_ok($$select public.save_space_payment_settings('e1000000-0000-4000-8000-000000000001',true,'email','pix@barbearia.invalid','Barbearia Estilo','Cidade',50,'(88) 99999-8888','Envie o comprovante')$$,'Dono configura PIX com sinal de 50%');
 select is((public.space_payment_settings('e1000000-0000-4000-8000-000000000001'))->>'whatsapp','5588999998888','WhatsApp normalizado com DDI');
@@ -180,7 +192,20 @@ select is((select payment_status from public.list_appointments('space','e1000000
 select is((select count(*) from public.list_appointments('space','e1000000-0000-4000-8000-000000000001',current_date,current_date+20,'payment_pending')),1::bigint,'Filtro de pagamentos pendentes');
 select lives_ok(format('select public.mark_payment(%L,true)',:'paid_booking'),'Dono marca como pago');
 select is((select payment_status from public.calendar_entries where id=:'paid_booking'),'paid','Pagamento confirmado');
-select lives_ok($$select public.save_space_payment_settings('e1000000-0000-4000-8000-000000000001',false,'email','pix@barbearia.invalid','Barbearia Estilo','Cidade',50,'','')$$,'Dono desliga a cobrança pelo PIX');
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000001',true);
+select public.book_appointment('e2000000-0000-4000-8000-000000000001','e3000000-0000-4000-8000-000000000001',
+  ((current_date + ((3 - extract(dow from current_date)::int + 7) % 7) + 7)::timestamp + time '14:00') at time zone 'America/Fortaleza',
+  'f0000000-0000-4000-8000-0000000000ab', 3000, 30) as pending_booking \gset
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000005',true);
+select lives_ok($$select public.admin_set_payments_allowed('e1000000-0000-4000-8000-000000000001',false)$$,'Administração desliga o PIX do espaço');
+select is((select coalesce(payment_status,'nenhum')||'|'||status from public.calendar_entries where id=:'pending_booking'),'nenhum|confirmed','Reserva aguardando pagamento vira confirmada normal');
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000001',true);
+select is(public.booking_payment_info('e1000000-0000-4000-8000-000000000001'),null,'Sem liberação o cliente não vê PIX');
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000003',true);
+select throws_ok($$select public.save_space_payment_settings('e1000000-0000-4000-8000-000000000001',false,'email','pix@barbearia.invalid','Barbearia Estilo','Cidade',50,'','')$$,'42501',null,'Desligado pela administração, o dono não altera o PIX');
+reset role;
+delete from private.platform_admins where user_id='a0000000-0000-4000-8000-000000000005';
+set local role authenticated;
 reset role;
 -- Foto de perfil.
 insert into storage.objects(bucket_id,name) values ('avatars','a0000000-0000-4000-8000-000000000001/avatar-11111111-1111-4111-8111-111111111111.webp');
@@ -223,6 +248,30 @@ select lives_ok($$select public.remove_professional_access('e2000000-0000-4000-8
 select is((select count(*) from public.team_members('e1000000-0000-4000-8000-000000000001') where email='nova@func.invalid'),0::bigint,'Sem vínculo, a pessoa sai da equipe');
 reset role;
 select is((select count(*) from auth.users where email='nova@func.invalid'),1::bigint,'A conta continua existindo como cliente');
+
+-- Agenda de todos os empregos (escopo work).
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000002',true);
+select is((select count(*) from public.list_appointments('work',null,'2031-01-01','2031-01-03')),1::bigint,'Funcionário vê a agenda de todos os seus vínculos');
+select is((select count(*) from public.list_appointments('work',null,'2031-01-01','2031-01-03') where professional_id <> 'e2000000-0000-4000-8000-000000000009'),0::bigint,'Escopo work não traz agenda de colegas');
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000001',true);
+select is((select count(*) from public.list_appointments('work',null,'2031-01-01','2031-01-03')),0::bigint,'Cliente sem vínculo não vê agenda de trabalho');
+reset role;
+
+-- Mesma pessoa em dois espaços não pode ter expediente no mesmo horário.
+insert into private.professional_accounts(professional_id,establishment_id,user_id) values ('e2000000-0000-4000-8000-000000000002','e1000000-0000-4000-8000-000000000002','a0000000-0000-4000-8000-000000000002');
+select lives_ok($$insert into public.weekly_availability(establishment_id,professional_id,weekday,start_minute,end_minute) values ('e1000000-0000-4000-8000-000000000001','e2000000-0000-4000-8000-000000000009',5,540,720)$$,'Expediente no primeiro espaço');
+select throws_ok($$insert into public.weekly_availability(establishment_id,professional_id,weekday,start_minute,end_minute) values ('e1000000-0000-4000-8000-000000000002','e2000000-0000-4000-8000-000000000002',5,600,660)$$,'P0001',null,'Mesmo horário em outro espaço é recusado');
+select lives_ok($$insert into public.weekly_availability(establishment_id,professional_id,weekday,start_minute,end_minute) values ('e1000000-0000-4000-8000-000000000002','e2000000-0000-4000-8000-000000000002',5,720,900)$$,'Horário logo depois, em outro espaço, é aceito');
+select lives_ok($$insert into public.weekly_availability(establishment_id,professional_id,weekday,start_minute,end_minute) values ('e1000000-0000-4000-8000-000000000002','e2000000-0000-4000-8000-000000000002',4,540,720)$$,'Mesmo horário em outro dia é aceito');
+insert into public.weekly_availability(establishment_id,professional_id,weekday,start_minute,end_minute) values ('e1000000-0000-4000-8000-000000000003','e2000000-0000-4000-8000-000000000003',5,500,560);
+select throws_ok($$insert into private.professional_accounts(professional_id,establishment_id,user_id) values ('e2000000-0000-4000-8000-000000000003','e1000000-0000-4000-8000-000000000003','a0000000-0000-4000-8000-000000000002')$$,'P0001',null,'Ligar a conta a espaço com horário em conflito é recusado');
+update public.professionals set active=false where id='e2000000-0000-4000-8000-000000000003';
+select lives_ok($$insert into private.professional_accounts(professional_id,establishment_id,user_id) values ('e2000000-0000-4000-8000-000000000003','e1000000-0000-4000-8000-000000000003','a0000000-0000-4000-8000-000000000002')$$,'Profissional inativo não conta');
+select throws_ok($$update public.professionals set active=true where id='e2000000-0000-4000-8000-000000000003'$$,'P0001',null,'Reativar com horário em conflito é recusado');
+delete from private.professional_accounts where professional_id in ('e2000000-0000-4000-8000-000000000002','e2000000-0000-4000-8000-000000000003');
+delete from public.weekly_availability where weekday in (4,5) and professional_id in ('e2000000-0000-4000-8000-000000000002','e2000000-0000-4000-8000-000000000003','e2000000-0000-4000-8000-000000000009');
+update public.professionals set active=true where id='e2000000-0000-4000-8000-000000000003';
 
 -- Segurança de sessão.
 set local role authenticated;

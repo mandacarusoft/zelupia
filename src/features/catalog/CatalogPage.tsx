@@ -259,7 +259,6 @@ export function CatalogPage({
                         <SpaceAvatar name={item.name} logoPath={item.logo_path} size="small" />
                         <h3>{item.name}</h3>
                       </span>
-                      <span className="rating">{item.is_demo ? 'Exemplo' : 'Conheça'}</span>
                     </div>
                     <p className="card-location">
                       <MapPin size={13} /> {item.neighborhood}, {item.city}
