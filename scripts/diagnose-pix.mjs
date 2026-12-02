@@ -1,28 +1,10 @@
 // Diagnóstico do PIX dos espaços no banco LOCAL: npm run diagnostico:pix
-import { execFileSync } from 'node:child_process';
+import { dockerExecSync, localDatabaseContainer } from './lib/local-docker.mjs';
 
 function sql(query) {
   try {
-    return execFileSync(
-      'wsl',
-      [
-        '-d',
-        'Ubuntu-24.04',
-        '--',
-        'docker',
-        'exec',
-        '-i',
-        'supabase_db_zelupia',
-        'psql',
-        '-U',
-        'postgres',
-        '-d',
-        'postgres',
-        '-q',
-        '-At',
-        '-F',
-        ' | ',
-      ],
+    return dockerExecSync(
+      ['exec', '-i', localDatabaseContainer, 'psql', '-U', 'postgres', '-d', 'postgres', '-q', '-At', '-F', ' | '],
       { input: query, stdio: ['pipe', 'pipe', 'pipe'] },
     )
       .toString()

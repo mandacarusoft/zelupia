@@ -1,6 +1,6 @@
-﻿# Zelupia
+# Zelupia
 
-Marketplace de descoberta e agendamento de cuidados, com React, TypeScript strict, Vite, Tailwind e Supabase/PostgreSQL locais.
+Marketplace de descoberta e agendamento de cuidados, com React, TypeScript strict, Vite, Tailwind e Supabase/PostgreSQL, com desenvolvimento local e configuração de produção para Vercel.
 
 ## Executar
 
@@ -17,14 +17,14 @@ npm run dev
 - Cadastro do cliente: http://127.0.0.1:5173/cadastro
 - Minha conta: http://127.0.0.1:5173/perfil
 - Meus agendamentos: http://127.0.0.1:5173/agendamentos
-- Studio: http://127.0.0.1:54323
-- E-mails de teste: http://127.0.0.1:54324
+- Studio: http://127.0.0.1:55434
+- E-mails de teste: http://127.0.0.1:55435
 
-Docker Engine e Supabase CLI executam no Ubuntu-24.04/WSL2. As portas permanecem vinculadas a 127.0.0.1. O wrapper db:start mantém o WSL ativo sem janela adicional; db:stop preserva os volumes. Nenhum serviço hospedado foi vinculado, nenhum deploy ou push foi feito.
+Docker e a CLI Supabase fixada no projeto executam em Linux/macOS ou WSL2 (Windows). As portas permanecem vinculadas a 127.0.0.1. O wrapper db:start mantém o WSL ativo sem janela adicional; db:stop preserva os volumes. Nenhum serviço hospedado foi vinculado, nenhum deploy ou push foi feito.
 
 ## Acessos para teste
 
-Três contas reais do Auth local foram preparadas: administração, responsável pela Barbearia Estilo e cliente. E-mails e senhas geradas estão **somente em .tools/acessos.local.txt**, ignorado pelo Git e bloqueado por HTTP no Vite. Não usar essas contas em produção. A configuração pode ser repetida sem trocar senhas existentes:
+Três contas reais do Auth local foram preparadas: administração, responsável pela Barbearia Estilo e cliente. E-mails e senhas geradas estão **somente em .tools/acessos.local.txt**, ignorado pelo Git e bloqueado por HTTP no Vite. Não usar essas contas em produção. A administração exige cadastrar MFA antes de acessar dados administrativos. A configuração pode ser repetida sem trocar senhas existentes:
 
 ```sh
 npm run db:accounts
@@ -95,8 +95,26 @@ npm run build
 
 A suíte SQL usa fixtures próprias e rollback; as suítes de API usam contas descartáveis e removem somente o que criaram. Testes de autorização usam JWTs reais, sem service_role nas asserções. Testes de agenda disputam horários em paralelo.
 
-O mesmo conjunto (sem as suítes de banco) roda no GitHub Actions em .github/workflows/ci.yml, que também confere se database/ está em dia com as migrations. Use npm run format para formatar o código com Prettier.
+O GitHub Actions em .github/workflows/ci.yml valida frontend, banco descartável, concorrência, MFA, recuperação, restauração de backup e navegador; também confere se database/ está em dia com as migrations. Use npm run format para formatar o código com Prettier.
 
 Perfis são criados no banco pelo trigger on_auth_user_created (migration 20261120120000) a partir dos metadados do cadastro.
 
-Roteiro manual e limites desta entrega: docs/dashboard-testing.md. Modelo e segurança: docs/database.md e docs/architecture.md. Próxima etapa após validar esta entrega: planejamento da hospedagem, ainda sem publicar.
+Roteiro manual e limites desta entrega: docs/dashboard-testing.md. Modelo e segurança: docs/database.md e docs/architecture.md. Preparação de produção, variáveis públicas e procedimento de publicação: docs/deployment.md. A publicação depende de configuração real de domínio, dados legais, Auth/SMTP, backup e homologação.
+
+## Produção
+
+Use `.env.production.example` para configurar os campos públicos reais e execute
+`npm run build:production`. Esse comando recusa configuração local, dados legais
+incompletos e segredos no frontend. A Vercel utiliza esse comando automaticamente
+pela configuração versionada. `npm run build` é o build para verificação local.
+
+```sh
+npm run db:check
+npm run db:test:restore
+npm run build
+npx --no-install playwright install chromium
+npm run test:e2e
+```
+
+Não há deploy ou migração remota automática. Procedimento completo e pendências
+operacionais em [docs/deployment.md](docs/deployment.md).

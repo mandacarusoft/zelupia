@@ -45,3 +45,29 @@ A conta é criada por função SQL protegida (`give_professional_access`), sem E
 Saída automática por inatividade (30 min cliente/Super Admin, 2 h dono/funcionário) com aviso; "Manter conectado" no login; "Sair de todos os aparelhos" e desconexão dos outros aparelhos ao trocar a senha; confirmação de senha (ou código) para PIX, equipe e assinaturas, validada no banco pelo claim `amr`; senha forte para senhas novas; verificação em duas etapas por app autenticador (obrigatória para o Super Admin; quem ativa só acessa painéis em nível aal2); limite de sessão no servidor (30 dias / 8 h sem uso) e cabeçalhos de produção. Migration `20261129100000_session_security.sql`.
 
 Sessão termina ao fechar o navegador; 5 senhas erradas bloqueiam a conta por 2 minutos (hook do Auth, migration `20261129110000_login_lockout.sql`) e limite de 15 logins por IP a cada 5 minutos.
+
+## 2026-11-30 — preparação de produção
+
+Branch `fix/production-readiness`, baseada em `develop`. Nova migration obriga fator
+MFA verificado e token aal2 no banco para operações administrativas; a descoberta do
+próprio papel permanece disponível para permitir o cadastro do autenticador.
+
+Configuração Vercel versionada com headers, cache e fallback que preserva arquivos e
+/api. Build de publicação exige configuração HTTPS, chave pública e dados legais reais.
+Scripts de banco/teste funcionam em Linux sem depender de powershell.exe; CLI e
+Playwright fixados, tipos gerados novamente do banco e CI com banco descartável.
+
+Verificados em stack isolada, sem alterar o banco original: todas as migrations,
+181 asserções SQL, cadastro/perfis/RLS, MFA TOTP real, uploads, autorização por espaço,
+concorrência de reservas/remarcações/bloqueios, recuperação por e-mail e restauração
+completa de dump PostgreSQL em banco descartável. Os 44 testes Vitest e 5 testes do
+validador passaram, assim como lint e formatação. Dois testes Playwright verificaram
+login/perfil/recarga/saída no celular e regras locais de rotas/headers/cache. Schema
+oficial da Vercel aceitou vercel.json; Security Advisors sem alertas e npm audit de
+produção sem vulnerabilidades conhecidas. A stack de verificação foi parada,
+preservando volumes; o banco original permaneceu nas quatro migrations anteriores.
+
+A publicação continua dependente dos dados reais de domínio/empresa/privacidade,
+projeto Supabase hospedado com Auth/SMTP configurados, backups e acompanhamento
+operacional. O validador recusa a configuração local atual, como esperado. Nenhum
+projeto remoto foi vinculado e não houve deploy ou push. Consulte docs/deployment.md.

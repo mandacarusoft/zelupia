@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import { totp } from './lib/totp.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { dockerExecSync, localDatabaseContainer } from './lib/local-docker.mjs';
 import { readFile } from 'node:fs/promises';
 import { createClient } from '@supabase/supabase-js';
 
 const env = Object.fromEntries(
-  (await readFile('.env.local', 'utf8'))
+  (await readFile(process.env.LOCAL_ENV_FILE || '.env.local', 'utf8'))
     .split(/\r?\n/)
     .filter((line) => line.includes('='))
     .map((line) => {
@@ -19,25 +20,8 @@ const makeClient = () =>
     auth: { persistSession: false, autoRefreshToken: false },
   });
 const sql = (query) =>
-  execFileSync(
-    'wsl',
-    [
-      '-d',
-      'Ubuntu-24.04',
-      '--',
-      'docker',
-      'exec',
-      '-i',
-      'supabase_db_zelupia',
-      'psql',
-      '-U',
-      'postgres',
-      '-d',
-      'postgres',
-      '-v',
-      'ON_ERROR_STOP=1',
-      '-q',
-    ],
+  dockerExecSync(
+    ['exec', '-i', localDatabaseContainer, 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q'],
     { input: query, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] },
   );
 const success = async (request, label) => {
@@ -77,6 +61,17 @@ try {
   sql(`insert into private.platform_admins(user_id) values ('${ids[0]}'::uuid);`);
   assert.equal((await success(alpha.rpc('my_access')))[0].is_admin, false);
   assert.equal((await success(admin.rpc('my_access')))[0].is_admin, true);
+  assert.equal((await admin.rpc('admin_customers')).error?.code, '42501', 'Admin sem MFA bloqueado pela API');
+  const factor = await success(admin.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Teste descartável' }));
+  assert.equal((await admin.rpc('admin_customers')).error?.code, '42501', 'Cadastro sem verificação não libera admin');
+  await success(
+    admin.auth.mfa.challengeAndVerify({ factorId: factor.id, code: totp(factor.totp.secret) }),
+    'Verificar TOTP real',
+  );
+  assert.equal((await admin.auth.mfa.getAuthenticatorAssuranceLevel()).data.currentLevel, 'aal2');
+  await success(admin.rpc('admin_customers'), 'Admin com TOTP real autorizado');
+  console.log('MFA obrigatório no banco: API recusa admin sem fator e aceita somente após TOTP real.');
+
   assert.equal(
     (await alpha.rpc('dashboard_metrics', { p_space: null, p_from: '2026-01-01', p_to: '2026-12-31' })).error?.code,
     '42501',
