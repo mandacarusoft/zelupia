@@ -93,10 +93,6 @@ function Marketplace() {
       <div className="app-scroll" data-app-scroll>
         <SiteHeader city={city} cities={options} onCityChange={choose} />
         <main id="conteudo" ref={main} tabIndex={-1} className="page-shell">
-          <div className="demo-label">
-            <span /> Ambiente local <span className="demo-separator">·</span>
-            <span className="demo-detail">Espaços de exemplo identificados no catálogo</span>
-          </div>
           <Suspense fallback={<Loading>Carregando sua próxima experiência…</Loading>}>
             <Routes>
               <Route path="/" element={<CatalogPage key="inicio" city={city} stateCode={stateCode} />} />
