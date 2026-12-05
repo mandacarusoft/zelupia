@@ -13,7 +13,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: 
       return (
         <main className="future-page">
           <h1>Precisamos de um novo começo.</h1>
-          <p>Não foi possível carregar esta tela. Confira se o ambiente local está configurado e tente novamente.</p>
+          <p>Não foi possível carregar esta tela. Tente recarregar a página em alguns instantes.</p>
           {/* Em desenvolvimento, mostra o erro real para facilitar o diagnóstico (nunca em produção). */}
           {import.meta.env.DEV && this.state.detail && <pre className="error-detail">{this.state.detail}</pre>}
           <button className="primary-button" onClick={() => window.location.reload()}>
