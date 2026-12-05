@@ -68,7 +68,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' | 'forgot' | 'rese
         });
         if (result.error) throw result.error;
         setSuccess(
-          'Se houver uma conta com esse e-mail, você receberá as instruções de recuperação. No ambiente local, confira a caixa de e-mails de teste.',
+          'Se houver uma conta com esse e-mail, você receberá as instruções de recuperação.',
         );
       } else {
         if (password !== form.get('confirm')) throw new Error('As senhas precisam ser iguais.');
