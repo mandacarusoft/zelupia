@@ -52,7 +52,8 @@ enabled = false
 enabled = true
 site_url = "http://127.0.0.1:5173"
 additional_redirect_urls = ["http://localhost:5173", "http://127.0.0.1:5173/perfil", "http://localhost:5173/perfil", "http://127.0.0.1:5173/redefinir-senha", "http://localhost:5173/redefinir-senha"]
-jwt_expiry = 3600
+# Token de acesso curto (10 min): um aparelho derrubado não guarda acesso por muito tempo.
+jwt_expiry = 600
 enable_refresh_token_rotation = true
 enable_signup = true
 enable_anonymous_sign_ins = false
@@ -77,6 +78,12 @@ verify_enabled = true
 
 
 # 5 senhas erradas seguidas bloqueiam a conta por 2 minutos (função no banco).
+# Uma conta, um aparelho por vez: marca a sessão ativa a cada login e recusa a renovação
+# do token de sessões antigas (ver migration single_session).
+[auth.hook.custom_access_token]
+enabled = true
+uri = "pg-functions://postgres/private/hook_custom_access_token"
+
 [auth.hook.password_verification_attempt]
 enabled = true
 uri = "pg-functions://postgres/private/hook_password_verification_attempt"

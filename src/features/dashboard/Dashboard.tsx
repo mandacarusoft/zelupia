@@ -40,7 +40,8 @@ import { AdminPayments } from './AdminPayments';
 import { BillingBanner } from '../billing/BillingBanner';
 import { SubscriptionPage } from '../billing/SubscriptionPage';
 import { useSpaceBilling } from '../billing/useSpaceBilling';
-import { publicImageUrl } from '../../lib/images';
+import { avatarUrl, publicImageUrl } from '../../lib/images';
+import { TeamNotices } from '../notifications/TeamNotices';
 
 const adminItems = [
   ['', 'Visão geral', LayoutDashboard],
@@ -151,13 +152,24 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
   // Dono (ou administração) controla o espaço; funcionário só vê o que é dele.
   const isOwner = admin || isAdmin || permission === 'owner';
   const myProfessional = work.data?.find((item) => item.establishment_id === selected)?.professional_id ?? null;
-  // No painel, quem atende aparece com a foto cadastrada em Profissionais (a foto do perfil de cliente é separada).
-  const myPhoto = publicImageUrl(
-    (
-      work.data?.find((item) => item.establishment_id === selected) ??
-      work.data?.find((item) => item.professional_photo)
-    )?.professional_photo,
-  );
+  // Foto no topo do painel: a de Profissionais deste espaço, senão a de outro espaço onde atende,
+  // senão a foto do perfil da conta; sem nenhuma, a inicial do e-mail.
+  const profileAvatar = useRemote(`my-avatar:${auth.session?.user.id}`, async (signal) => {
+    if (!auth.session) return null;
+    const result = await requireSupabase()
+      .from('profiles')
+      .select('avatar_path')
+      .eq('id', auth.session.user.id)
+      .abortSignal(signal)
+      .maybeSingle();
+    if (result.error) return null;
+    return result.data?.avatar_path ?? null;
+  });
+  const myPhoto =
+    publicImageUrl(
+      work.data?.find((item) => item.establishment_id === selected && item.professional_photo)?.professional_photo ??
+        work.data?.find((item) => item.professional_photo)?.professional_photo,
+    ) ?? avatarUrl(profileAvatar.data);
   // Quem atende em mais de um espaço pode ver a agenda de todos juntos ("Todos os meus espaços").
   const myLinks = (work.data ?? []).filter((item) => item.professional_id);
   const canSeeAll = !admin && new Set(myLinks.map((item) => item.establishment_id)).size >= 2;
@@ -376,6 +388,7 @@ export function Dashboard({ admin = false }: { admin?: boolean }) {
             {admin ? 'Zelupia' : 'Meu espaço'} <span>/</span> <strong>{sectionLabel}</strong>
           </div>
           <div className="header-account">
+            {!admin && <TeamNotices />}
             <span className="local-status">
               <span /> Ambiente local
             </span>

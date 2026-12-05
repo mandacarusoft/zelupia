@@ -84,13 +84,19 @@ Para domínio Supabase personalizado, revise primeiro o validador e a CSP.
 5. Se o plano suportar o hook Password Verification Attempt, aponte para
    `private.hook_password_verification_attempt`. Sem ele, o bloqueio de cinco erros
    não é aplicado no Auth hospedado; valide a política alternativa antes de liberar.
-6. Provisione o administrador por um canal confiável. A nova migration exige fator
+6. Uma conta, um aparelho por vez: aponte o hook Custom Access Token para
+   `private.hook_custom_access_token` e deixe a validade do token de acesso em 600 s
+   (10 min), como em `supabase/config.toml`. Cada login derruba a sessão anterior em
+   outro aparelho (abas do mesmo navegador continuam juntas); com duas etapas ativadas,
+   só o login que acertar o código derruba a sessão anterior. Sem o hook, o app ainda
+   desconecta o aparelho antigo, mas o token dele continua sendo renovado no Auth.
+7. Provisione o administrador por um canal confiável. A nova migration exige fator
    MFA verificado e token aal2 para qualquer autorização administrativa. Sem MFA,
    `my_access` revela apenas o próprio vínculo para permitir cadastrar o autenticador.
-7. Valide grants/RLS, isolamento entre estabelecimentos, acesso público aos buckets,
+8. Valide grants/RLS, isolamento entre estabelecimentos, acesso público aos buckets,
    upload e reserva concorrente com sessões reais em homologação. Faça teste de carga
    compatível com o tráfego esperado e revise Security/Performance Advisors.
-8. Usuários, dados de negócio e arquivos são migrações separadas. Não transfira
+9. Usuários, dados de negócio e arquivos são migrações separadas. Não transfira
    identidades locais de teste nem credenciais de demonstração.
 
 ## Vercel

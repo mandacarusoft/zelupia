@@ -216,6 +216,15 @@ isOneToOne: false
               "appointments": number,"created_at": string,"display_name": string,"email": string,"id": string,"phone": string,"total_count": number
             }[]
                            },
+"claim_session":
+{ Args: Record<PropertyKey, never>; Returns: boolean
+                           },
+"dismiss_login_alert":
+{ Args: Record<PropertyKey, never>; Returns: undefined
+                           },
+"end_all_sessions":
+{ Args: Record<PropertyKey, never>; Returns: undefined
+                           },
 "admin_payment_spaces":
 { Args: { "p_allowed"?: string,"p_limit"?: number,"p_offset"?: number,"p_query"?: string }; Returns: {
               "allowed": boolean,"allowed_at": string,"city": string,"configured": boolean,"enabled": boolean,"id": string,"name": string,"owner_email": string,"owner_name": string,"total_count": number
@@ -277,11 +286,14 @@ isOneToOne: false
                            },
 "list_appointments":
 { Args: { "p_from": string,"p_limit"?: number,"p_offset"?: number,"p_professional"?: string,"p_scope": string,"p_space": string,"p_status"?: string,"p_to": string }; Returns: {
-              "customer_name": string,"customer_phone": string,"ends_at": string,"establishment_id": string,"id": string,"kind": string,"payment_claimed_at": string,"payment_due_cents": number,"payment_method": string,"payment_status": string,"price_cents": number,"professional_id": string,"professional_name": string,"service_id": string,"service_name": string,"space_name": string,"space_payment_methods": (string)[],"starts_at": string,"status": string,"timezone": string,"total_count": number
+              "customer_name": string,"customer_phone": string,"ends_at": string,"establishment_id": string,"id": string,"kind": string,"payment_claimed_at": string,"payment_due_cents": number,"payment_method": string,"payment_status": string,"price_cents": number,"professional_id": string,"professional_name": string,"service_id": string,"service_name": string,"space_name": string,"space_payment_methods": (string)[],"starts_at": string,"status": string,"timezone": string,"original_starts_at": string | null,"rescheduled_at": string | null,"rescheduled_by": string | null,"total_count": number
             }[]
                            },
 "mark_payment":
 { Args: { "p_id": string,"p_paid": boolean }; Returns: undefined
+                           },
+"mark_notifications_read":
+{ Args: { "p_audience"?: string,"p_ids"?: string[] | null }; Returns: undefined
                            },
 "my_access":
 { Args: Record<PropertyKey, never>; Returns: {
@@ -291,6 +303,11 @@ isOneToOne: false
 "my_legal_status":
 { Args: Record<PropertyKey, never>; Returns: {
               "accepted": boolean,"current_version": string
+            }[]
+                           },
+"my_notifications":
+{ Args: { "p_audience"?: string,"p_limit"?: number }; Returns: {
+              "appointment_id": string | null,"audience": string,"created_at": string,"data": Json,"establishment_id": string | null,"id": string,"kind": string,"read_at": string | null
             }[]
                            },
 "my_work":
@@ -316,6 +333,9 @@ isOneToOne: false
 "save_hours":
 { Args: { "p_end": number,"p_id": string,"p_professional": string,"p_remove"?: boolean,"p_start": number,"p_weekday": number }; Returns: string
                            },
+"unread_notifications":
+{ Args: Record<PropertyKey, never>; Returns: Json
+                           },
 "save_payment_methods":
 { Args: { "p_methods": (string)[],"p_space": string }; Returns: undefined
                            },
@@ -338,6 +358,12 @@ isOneToOne: false
 { Args: { "p_category"?: string,"p_city": string,"p_limit"?: number,"p_offset"?: number,"p_query"?: string,"p_sort"?: string }; Returns: {
               "category_id": string,"city": string,"cover_path": string,"description": string,"id": string,"image_path": string,"is_demo": boolean,"logo_path": string,"name": string,"neighborhood": string,"price_cents": number,"slug": string,"total_count": number
             }[]
+                           },
+"session_active":
+{ Args: Record<PropertyKey, never>; Returns: boolean
+                           },
+"session_status":
+{ Args: Record<PropertyKey, never>; Returns: Json
                            },
 "set_my_avatar":
 { Args: { "p_path": string }; Returns: string

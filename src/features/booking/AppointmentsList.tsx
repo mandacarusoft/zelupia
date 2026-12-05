@@ -29,12 +29,38 @@ import { formatPhone } from '../../lib/masks';
 import { acceptedMethods, paymentMethodLabel } from '../../lib/payment-methods';
 
 type Appointment = Database['public']['Functions']['list_appointments']['Returns'][number];
+/** Explica a etiqueta "Remarcado": quem remarcou e qual era o horário original. */
+function rescheduledTitle(item: Appointment, customer: boolean) {
+  const who = item.rescheduled_by === 'customer' ? (customer ? 'por você' : 'pelo cliente') : 'pelo espaço';
+  const original = item.original_starts_at
+    ? ` Horário original: ${displayDate(item.original_starts_at, item.timezone)}.`
+    : '';
+  return `Remarcado ${who}.${original}`;
+}
+
+/** Sugestões rápidas de motivo quando o espaço cancela. */
+const CANCEL_REASONS = ['Profissional indisponível', 'Espaço fechado nesse dia', 'Imprevisto no espaço'];
+
+/** Mensagem pronta para o espaço avisar o cliente pelo WhatsApp. */
+function notifyMessage(n: {
+  item: Appointment;
+  kind: 'cancelled' | 'rescheduled';
+  reason?: string;
+  startsAt?: string;
+}) {
+  const { item } = n;
+  const first = item.customer_name.split(' ')[0];
+  const when = displayDate(item.starts_at, item.timezone);
+  if (n.kind === 'cancelled')
+    return `Olá, ${first}! Aqui é do ${item.space_name}. Infelizmente precisamos cancelar seu horário de ${item.service_name} em ${when}${n.reason ? ` (${n.reason})` : ''}. Quer remarcar para outro dia?`;
+  return `Olá, ${first}! Aqui é do ${item.space_name}. Seu horário de ${item.service_name} foi remarcado de ${when} para ${displayDate(n.startsAt!, item.timezone)}. Qualquer dúvida, é só chamar!`;
+}
 const statusLabels: Record<string, string> = {
   confirmed: 'Confirmado',
   completed: 'Concluído',
   cancelled: 'Cancelado',
 };
-function Reschedule({ item, close, done }: { item: Appointment; close: () => void; done: () => void }) {
+function Reschedule({ item, close, done }: { item: Appointment; close: () => void; done: (startsAt: string) => void }) {
   const [day, setDay] = useState(localDay(new Date(), item.timezone));
   const [slot, setSlot] = useState('');
   const [key, setKey] = useState(crypto.randomUUID());
@@ -69,7 +95,7 @@ function Reschedule({ item, close, done }: { item: Appointment; close: () => voi
         p_expected_duration: data.data!.service.duration_minutes + data.data!.service.buffer_minutes,
       });
       if (result.error) throw result.error;
-      done();
+      done(slot);
     } catch (cause) {
       setError(friendlyError(cause));
       data.reload();
@@ -158,6 +184,14 @@ export function AppointmentsList({
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [confirmCancel, setConfirmCancel] = useState('');
+  const [cancelReason, setCancelReason] = useState('');
+  // Depois que o espaço cancela ou remarca: oferece avisar o cliente pelo WhatsApp.
+  const [notify, setNotify] = useState<{
+    item: Appointment;
+    kind: 'cancelled' | 'rescheduled';
+    reason?: string;
+    startsAt?: string;
+  } | null>(null);
   const [reschedule, setReschedule] = useState('');
   const [paying, setPaying] = useState('');
   const [calendarRevision, setCalendarRevision] = useState(0);
@@ -206,11 +240,22 @@ export function AppointmentsList({
       const result = await requireSupabase().rpc('change_appointment', {
         p_id: item.id,
         p_status: next,
-        p_reason: next === 'cancelled' ? 'Cancelamento solicitado pela interface.' : '',
+        p_reason: next === 'cancelled' ? cancelReason.trim().slice(0, 500) : '',
       });
       if (result.error) throw result.error;
-      setMessage(next === 'cancelled' ? 'Cancelamento realizado.' : 'Atendimento concluído.');
+      const bySpace = next === 'cancelled' && scope !== 'customer' && item.kind === 'appointment';
+      setMessage(
+        next === 'cancelled'
+          ? bySpace
+            ? 'Cancelamento realizado. O cliente vai ver um aviso no app.'
+            : item.kind === 'appointment' && scope === 'customer'
+              ? 'Cancelamento realizado. O espaço foi avisado.'
+              : 'Cancelamento realizado.'
+          : 'Atendimento concluído.',
+      );
+      setNotify(bySpace ? { item, kind: 'cancelled', reason: cancelReason.trim() } : null);
       setConfirmCancel('');
+      setCancelReason('');
       appointments.reload();
     } catch (cause) {
       setError(friendlyError(cause));
@@ -297,6 +342,7 @@ export function AppointmentsList({
             <option value="completed">Concluídos</option>
             <option value="cancelled">Cancelados</option>
             <option value="payment_pending">Pagamento pendente</option>
+            <option value="rescheduled">Remarcados</option>
           </select>
         </label>
         <button
@@ -339,6 +385,29 @@ export function AppointmentsList({
               {message}
             </div>
           )}
+          {notify && (
+            <div className="notice whatsapp-notify" role="status">
+              {whatsappLink(notify.item.customer_phone, notifyMessage(notify)) ? (
+                <>
+                  <span>Quer avisar {notify.item.customer_name} agora pelo WhatsApp? A mensagem já vai pronta.</span>
+                  <a
+                    className="whatsapp-link"
+                    href={whatsappLink(notify.item.customer_phone, notifyMessage(notify))!}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={() => setNotify(null)}
+                  >
+                    <MessageCircle size={15} /> Avisar cliente no WhatsApp
+                  </a>
+                </>
+              ) : (
+                <span>{notify.item.customer_name} não tem telefone cadastrado. O aviso aparece no app dele.</span>
+              )}
+              <button className="text-button" onClick={() => setNotify(null)}>
+                Fechar
+              </button>
+            </div>
+          )}
           <RemoteState loading={appointments.loading} error={appointments.error} retry={appointments.reload} />
           {appointments.data && !appointments.data.length && (
             <div className="dashboard-empty">
@@ -369,6 +438,11 @@ export function AppointmentsList({
                     <h3>{item.kind === 'block' ? 'Bloqueio de agenda' : item.service_name}</h3>
                     <span className="badge-row">
                       <span className={`status-badge ${item.status}`}>{statusLabels[item.status]}</span>
+                      {item.status !== 'cancelled' && item.rescheduled_at && (
+                        <span className="status-badge rescheduled" title={rescheduledTitle(item, scope === 'customer')}>
+                          Remarcado
+                        </span>
+                      )}
                       {item.status !== 'cancelled' && item.payment_status === 'pending' && (
                         <span className="status-badge pending">
                           {item.payment_claimed_at ? 'Cliente informou o PIX' : 'Aguardando pagamento'}
@@ -413,6 +487,9 @@ export function AppointmentsList({
                     Até {displayTime(item.ends_at, item.timezone)}{' '}
                     {item.kind === 'appointment' && `· ${money(item.price_cents)}`}
                   </small>
+                  {item.status !== 'cancelled' && item.rescheduled_at && (
+                    <small className="rescheduled-info">{rescheduledTitle(item, scope === 'customer')}</small>
+                  )}
                   {item.kind === 'appointment' &&
                     (scope === 'customer' &&
                     item.status === 'confirmed' &&
@@ -523,6 +600,35 @@ export function AppointmentsList({
                   )}
                   {confirmCancel === item.id && (
                     <div className="inline-confirm">
+                      {item.kind === 'appointment' && (
+                        <div className="cancel-reason">
+                          <label>
+                            Motivo (opcional)
+                            <input
+                              value={cancelReason}
+                              maxLength={200}
+                              placeholder={
+                                scope === 'customer' ? 'Ex.: Tive um imprevisto' : 'Ex.: Profissional indisponível'
+                              }
+                              onChange={(event) => setCancelReason(event.target.value)}
+                            />
+                          </label>
+                          {scope !== 'customer' && (
+                            <div className="reason-chips">
+                              {CANCEL_REASONS.map((reason) => (
+                                <button
+                                  key={reason}
+                                  type="button"
+                                  className={`chip${cancelReason === reason ? ' selected' : ''}`}
+                                  onClick={() => setCancelReason(reason)}
+                                >
+                                  {reason}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                       <span>Confirmar {item.kind === 'block' ? 'remoção do bloqueio' : 'cancelamento'}?</span>
                       <button
                         className="danger-button"
@@ -531,7 +637,13 @@ export function AppointmentsList({
                       >
                         {busy === item.id ? 'Aguarde…' : 'Sim, confirmar'}
                       </button>
-                      <button className="text-button" onClick={() => setConfirmCancel('')}>
+                      <button
+                        className="text-button"
+                        onClick={() => {
+                          setConfirmCancel('');
+                          setCancelReason('');
+                        }}
+                      >
                         Voltar
                       </button>
                     </div>
@@ -540,9 +652,14 @@ export function AppointmentsList({
                     <Reschedule
                       item={item}
                       close={() => setReschedule('')}
-                      done={() => {
+                      done={(startsAt) => {
                         setReschedule('');
-                        setMessage('Agendamento remarcado.');
+                        setMessage(
+                          scope === 'customer'
+                            ? 'Agendamento remarcado. O espaço foi avisado.'
+                            : 'Agendamento remarcado. O cliente vai ver um aviso no app.',
+                        );
+                        setNotify(scope === 'customer' ? null : { item, kind: 'rescheduled', startsAt });
                         appointments.reload();
                       }}
                     />

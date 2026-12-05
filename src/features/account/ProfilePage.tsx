@@ -53,8 +53,12 @@ export function ProfilePage() {
   const [confirmAll, setConfirmAll] = useState(false);
   async function signOutEverywhere() {
     try {
+      // Primeiro invalida a sessão ativa (os outros aparelhos e abas saem em segundos),
+      // depois cancela a renovação de todas as sessões no servidor de login.
+      const ended = await requireSupabase().rpc('end_all_sessions');
+      if (ended.error) throw ended.error;
       await auth.signOut('global');
-      navigate('/entrar');
+      navigate('/entrar?motivo=desconectado');
     } catch (cause) {
       setError(friendlyError(cause));
     }

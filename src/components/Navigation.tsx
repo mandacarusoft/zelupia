@@ -1,6 +1,7 @@
 import { BriefcaseBusiness, Building2, CalendarDays, House, Search, UserRound } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../features/auth/auth-context';
+import { useNotifications } from '../features/notifications/notifications-context';
 
 const links = [
   { to: '/', label: 'Início', icon: House },
@@ -10,6 +11,7 @@ const links = [
 ];
 export function Navigation({ desktop = false }: { desktop?: boolean }) {
   const auth = useAuth();
+  const { counts } = useNotifications();
   // Só aparece depois que a pessoa tem um espaço (dono) ou foi ligada a uma equipe (funcionário).
   const owner = auth.access.some((item) => item.permission === 'owner');
   const staff = auth.access.some((item) => item.permission === 'staff');
@@ -36,7 +38,14 @@ export function Navigation({ desktop = false }: { desktop?: boolean }) {
           to={to}
           className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
         >
-          <Icon size={21} />
+          <span className="nav-icon">
+            <Icon size={21} />
+            {to === '/agendamentos' && counts.customer > 0 && (
+              <span className="notice-badge" aria-label={`${counts.customer} avisos novos`}>
+                {counts.customer > 9 ? '9+' : counts.customer}
+              </span>
+            )}
+          </span>
           <span>{label}</span>
         </NavLink>
       ))}

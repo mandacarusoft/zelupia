@@ -6,6 +6,8 @@ import './styles.css';
 import './dashboard.css';
 import { AuthProvider } from './features/auth/AuthProvider';
 import { ReauthProvider } from './features/auth/ReauthProvider';
+import { NotificationsProvider } from './features/notifications/NotificationsProvider';
+import { CustomerNotices } from './features/notifications/CustomerNotices';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { installFormValidation } from './lib/form-validation';
 
@@ -17,7 +19,10 @@ createRoot(document.getElementById('root')!).render(
       <BrowserRouter>
         <AuthProvider>
           <ReauthProvider>
-            <App />
+            <NotificationsProvider>
+              <App />
+              <CustomerNotices />
+            </NotificationsProvider>
           </ReauthProvider>
         </AuthProvider>
       </BrowserRouter>

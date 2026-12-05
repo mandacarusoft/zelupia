@@ -10,6 +10,14 @@ import { SparkMark } from '../../components/SparkMark';
 import { markActivity } from '../../lib/session';
 import { PASSWORD_PATTERN, PASSWORD_MESSAGE } from '../../lib/password';
 
+/** Avisos na tela de entrada conforme o motivo da saída (?motivo=...). */
+const SIGN_OUT_REASONS: Record<string, string> = {
+  inatividade: 'Por segurança, sua sessão foi encerrada por falta de uso. Entre de novo para continuar.',
+  'outro-aparelho':
+    'Sua conta foi acessada em outro aparelho, por isso você foi desconectado aqui. Se não foi você, entre e troque sua senha.',
+  desconectado: 'Você foi desconectado de todos os aparelhos. Entre de novo para continuar.',
+};
+
 export function AuthPage({ mode }: { mode: 'login' | 'signup' | 'forgot' | 'reset' }) {
   const auth = useAuth();
   const location = useLocation();
@@ -122,9 +130,9 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' | 'forgot' | 'rese
             ? 'Crie sua conta para contratar serviços. Você também poderá cadastrar e gerenciar seu espaço.'
             : 'Tudo pronto para cuidar do seu próximo momento.'}
         </p>
-        {new URLSearchParams(location.search).get('motivo') === 'inatividade' && !error && mode === 'login' && (
+        {!error && mode === 'login' && SIGN_OUT_REASONS[new URLSearchParams(location.search).get('motivo') ?? ''] && (
           <div className="notice" role="status">
-            Por segurança, sua sessão foi encerrada por falta de uso. Entre de novo para continuar.
+            {SIGN_OUT_REASONS[new URLSearchParams(location.search).get('motivo') ?? '']}
           </div>
         )}
         {error && (

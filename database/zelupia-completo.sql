@@ -2784,6 +2784,268 @@ grant execute on function
 to authenticated;
 
 
+-- Migration: 20261130110000_single_session.sql
+-- Uma conta, um aparelho por vez (vale para todas as contas).
+-- Cada login (senha, código, link) vira a sessão ativa da conta; a sessão anterior,
+-- em outro aparelho, é derrubada. Abas do mesmo navegador usam a mesma sessão e continuam juntas.
+--
+-- Onde a regra vale:
+--   1. Hook "Custom Access Token" do Supabase Auth: marca a sessão ativa a cada login e recusa a
+--      renovação do token de uma sessão que não é mais a ativa (o aparelho antigo cai).
+--   2. Banco: private.mfa_ok() passa a exigir a sessão ativa, então painel do espaço, equipe e
+--      administração recusam na hora qualquer ação vinda do aparelho antigo.
+--   3. App: public.session_active() é consultada a cada poucos segundos; se a sessão caiu,
+--      o app sai e avisa a pessoa.
+
+create table private.active_sessions (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  session_id uuid not null,
+  updated_at timestamptz not null default now()
+);
+alter table private.active_sessions enable row level security;
+revoke all on private.active_sessions from public, anon, authenticated;
+
+-- Sessão do token atual (claim session_id do JWT do Supabase).
+create function private.current_session_id() returns uuid
+language sql stable set search_path = '' as $$
+  select nullif(auth.jwt() ->> 'session_id', '')::uuid;
+$$;
+
+-- Verdadeiro se o token pertence à sessão ativa da conta (ou não tem sessão: anônimo/serviço).
+create function private.session_ok() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select auth.uid() is null or private.current_session_id() is null or not exists (
+    select 1 from private.active_sessions a
+    where a.user_id = auth.uid() and a.session_id <> private.current_session_id());
+$$;
+
+-- Duas etapas + sessão ativa. Usada por is_admin, is_space_owner, is_my_professional e can_access.
+create or replace function private.mfa_ok() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select auth.uid() is null or (private.session_ok() and (
+    coalesce(auth.jwt() ->> 'aal', 'aal1') = 'aal2'
+    or not exists (select 1 from auth.mfa_factors f where f.user_id = auth.uid() and f.status = 'verified')));
+$$;
+
+-- App: a sessão deste aparelho ainda é a ativa?
+create function public.session_active() returns boolean
+language sql stable security invoker set search_path = '' as $$ select private.session_ok() $$;
+
+-- "Sair de todos os aparelhos": nenhuma sessão atual continua valendo.
+create function private.end_all_sessions() returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then raise exception 'Entre na sua conta.' using errcode = '42501'; end if;
+  insert into private.active_sessions (user_id, session_id, updated_at)
+  values (auth.uid(), gen_random_uuid(), now())
+  on conflict (user_id) do update set session_id = excluded.session_id, updated_at = now();
+end;
+$$;
+create function public.end_all_sessions() returns void
+language sql security invoker set search_path = '' as $$ select private.end_all_sessions() $$;
+
+-- Reforço do app logo após o login (caso o hook não esteja ligado no servidor):
+-- a sessão vira a ativa só se o login dela for mais recente que a última troca de sessão.
+-- Um aparelho antigo não consegue "pegar de volta" a conta, porque o login dele é anterior.
+create function private.claim_session() returns boolean
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_session uuid := private.current_session_id();
+  v_login timestamptz := to_timestamp((
+    select max((item ->> 'timestamp')::bigint)
+    from jsonb_array_elements(coalesce(auth.jwt() -> 'amr', '[]'::jsonb)) item));
+begin
+  if auth.uid() is null or v_session is null or v_login is null then return false; end if;
+  insert into private.active_sessions as a (user_id, session_id, updated_at)
+  values (auth.uid(), v_session, now())
+  on conflict (user_id) do update set session_id = excluded.session_id, updated_at = now()
+  where a.session_id = excluded.session_id or a.updated_at <= v_login;
+  return private.session_ok();
+end;
+$$;
+create function public.claim_session() returns boolean
+language sql security invoker set search_path = '' as $$ select private.claim_session() $$;
+
+-- Hook do Supabase Auth, chamado sempre que um token é emitido.
+--   Login (qualquer método, exceto renovação): esta sessão passa a ser a ativa.
+--   Renovação (token_refresh): só a sessão ativa renova; as outras recebem erro e saem.
+create function private.hook_custom_access_token(event jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_user uuid := (event ->> 'user_id')::uuid;
+  v_session uuid := nullif(event -> 'claims' ->> 'session_id', '')::uuid;
+  v_active uuid;
+begin
+  if v_user is null or v_session is null then
+    return jsonb_build_object('claims', event -> 'claims');
+  end if;
+  if coalesce(event ->> 'authentication_method', '') = 'token_refresh' then
+    select session_id into v_active from private.active_sessions where user_id = v_user for update;
+    if v_active is null then
+      -- Sessão aberta antes desta regra existir: passa a ser a ativa.
+      insert into private.active_sessions (user_id, session_id) values (v_user, v_session)
+      on conflict (user_id) do nothing;
+    elsif v_active <> v_session then
+      return jsonb_build_object('error', jsonb_build_object(
+        'http_code', 403,
+        'message', 'Sua conta foi acessada em outro aparelho. Entre de novo para continuar.'));
+    end if;
+  else
+    insert into private.active_sessions (user_id, session_id, updated_at) values (v_user, v_session, now())
+    on conflict (user_id) do update set session_id = excluded.session_id, updated_at = now();
+  end if;
+  return jsonb_build_object('claims', event -> 'claims');
+end;
+$$;
+
+revoke all on function private.current_session_id(), private.session_ok(), public.session_active(),
+  private.claim_session(), public.claim_session(),
+  private.end_all_sessions(), public.end_all_sessions(), private.hook_custom_access_token(jsonb)
+from public, anon, authenticated;
+grant execute on function private.current_session_id(), private.session_ok() to anon, authenticated;
+grant execute on function public.session_active(), private.end_all_sessions(), public.end_all_sessions(),
+  private.claim_session(), public.claim_session() to authenticated;
+-- Só o servidor de login (supabase_auth_admin) chama o hook.
+grant select, insert, update on private.active_sessions to supabase_auth_admin;
+grant execute on function private.hook_custom_access_token(jsonb) to supabase_auth_admin;
+
+
+-- Migration: 20261130120000_single_session_mfa.sql
+-- Uma conta, um aparelho + verificação em duas etapas.
+-- Conta com duas etapas ativada: só a senha NÃO derruba o aparelho atual. A troca de aparelho
+-- acontece quando o login novo acerta o código (token em aal2). Quem digitou só a senha fica
+-- na tela do código sem tirar ninguém do ar.
+-- Aviso: se alguém acertar a senha e não concluir o código em 3 minutos, o aparelho ativo
+-- recebe um alerta ("Alguém digitou sua senha em outro aparelho").
+
+-- Tentativas de login que pararam na tela do código (uma por conta, a mais recente).
+create table private.pending_logins (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  session_id uuid not null,
+  attempted_at timestamptz not null default now()
+);
+alter table private.pending_logins enable row level security;
+revoke all on private.pending_logins from public, anon, authenticated;
+
+create function private.has_mfa(p_user uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from auth.mfa_factors f where f.user_id = p_user and f.status = 'verified');
+$$;
+
+-- Sessão que ainda espera o código: não é a ativa, mas também não é "derrubada".
+-- (Sem o código ela não acessa nada: private.mfa_ok() continua exigindo aal2.)
+create or replace function private.session_ok() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select auth.uid() is null or private.current_session_id() is null
+    or (coalesce(auth.jwt() ->> 'aal', 'aal1') <> 'aal2' and private.has_mfa(auth.uid()))
+    or not exists (
+      select 1 from private.active_sessions a
+      where a.user_id = auth.uid() and a.session_id <> private.current_session_id());
+$$;
+
+-- Marca a sessão como ativa; com duas etapas, só depois do código.
+create function private.activate_session(p_user uuid, p_session uuid, p_aal text) returns boolean
+language plpgsql security definer set search_path = '' as $$
+begin
+  if private.has_mfa(p_user) and coalesce(p_aal, 'aal1') <> 'aal2' then
+    insert into private.pending_logins (user_id, session_id, attempted_at) values (p_user, p_session, now())
+    on conflict (user_id) do update set session_id = excluded.session_id, attempted_at = now();
+    return false;
+  end if;
+  insert into private.active_sessions (user_id, session_id, updated_at) values (p_user, p_session, now())
+  on conflict (user_id) do update set session_id = excluded.session_id, updated_at = now();
+  delete from private.pending_logins where user_id = p_user and session_id = p_session;
+  return true;
+end;
+$$;
+
+create or replace function private.hook_custom_access_token(event jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_user uuid := (event ->> 'user_id')::uuid;
+  v_session uuid := nullif(event -> 'claims' ->> 'session_id', '')::uuid;
+  v_aal text := event -> 'claims' ->> 'aal';
+  v_active uuid;
+begin
+  if v_user is null or v_session is null then
+    return jsonb_build_object('claims', event -> 'claims');
+  end if;
+  if coalesce(event ->> 'authentication_method', '') = 'token_refresh' then
+    select session_id into v_active from private.active_sessions where user_id = v_user for update;
+    if v_active is null then
+      perform private.activate_session(v_user, v_session, v_aal);
+    elsif v_active <> v_session then
+      return jsonb_build_object('error', jsonb_build_object(
+        'http_code', 403,
+        'message', 'Sua conta foi acessada em outro aparelho. Entre de novo para continuar.'));
+    end if;
+  else
+    perform private.activate_session(v_user, v_session, v_aal);
+  end if;
+  return jsonb_build_object('claims', event -> 'claims');
+end;
+$$;
+
+create or replace function private.claim_session() returns boolean
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_session uuid := private.current_session_id();
+  v_aal text := coalesce(auth.jwt() ->> 'aal', 'aal1');
+  v_login timestamptz := to_timestamp((
+    select max((item ->> 'timestamp')::bigint)
+    from jsonb_array_elements(coalesce(auth.jwt() -> 'amr', '[]'::jsonb)) item));
+  v_active private.active_sessions;
+begin
+  if auth.uid() is null or v_session is null or v_login is null then return false; end if;
+  select * into v_active from private.active_sessions where user_id = auth.uid();
+  -- Aparelho antigo não pega a conta de volta: o login dele é anterior à última troca.
+  if v_active.user_id is not null and v_active.session_id <> v_session and v_active.updated_at > v_login then
+    return private.session_ok();
+  end if;
+  perform private.activate_session(auth.uid(), v_session, v_aal);
+  return private.session_ok();
+end;
+$$;
+
+-- Situação desta sessão para o app: ainda ativa? Alguém parou na tela do código há mais de 3 min?
+create function private.session_status() returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare v_alert timestamptz;
+begin
+  if auth.uid() is null then return jsonb_build_object('active', true, 'alert_at', null); end if;
+  if coalesce(auth.jwt() ->> 'aal', 'aal1') = 'aal2' or not private.has_mfa(auth.uid()) then
+    select p.attempted_at into v_alert from private.pending_logins p
+    where p.user_id = auth.uid() and p.session_id is distinct from private.current_session_id()
+      and p.attempted_at < now() - interval '3 minutes' and p.attempted_at > now() - interval '7 days';
+  end if;
+  return jsonb_build_object('active', private.session_ok(), 'alert_at', v_alert);
+end;
+$$;
+create function public.session_status() returns jsonb
+language sql stable security invoker set search_path = '' as $$ select private.session_status() $$;
+
+-- "Fui eu" / depois de tratar o aviso.
+create function private.dismiss_login_alert() returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then raise exception 'Entre na sua conta.' using errcode = '42501'; end if;
+  delete from private.pending_logins where user_id = auth.uid();
+end;
+$$;
+create function public.dismiss_login_alert() returns void
+language sql security invoker set search_path = '' as $$ select private.dismiss_login_alert() $$;
+
+revoke all on function private.has_mfa(uuid), private.activate_session(uuid, uuid, text),
+  private.session_status(), public.session_status(), private.dismiss_login_alert(), public.dismiss_login_alert()
+from public, anon, authenticated;
+grant execute on function private.has_mfa(uuid) to anon, authenticated;
+grant execute on function private.session_status(), public.session_status(),
+  private.dismiss_login_alert(), public.dismiss_login_alert() to authenticated;
+grant select, insert, update, delete on private.pending_logins to supabase_auth_admin;
+grant delete on private.active_sessions to supabase_auth_admin;
+grant execute on function private.has_mfa(uuid), private.activate_session(uuid, uuid, text) to supabase_auth_admin;
+
+
 -- Migration: 20261130120536_enforce_admin_mfa.sql
 -- A identidade administrativa permite apenas descobrir o próprio papel para cadastrar MFA.
 -- A autorização de qualquer operação administrativa continua centralizada em is_admin().
@@ -2812,6 +3074,236 @@ language sql stable security invoker set search_path = '' as $$
   left join public.establishment_members m on m.user_id = auth.uid()
   where auth.uid() is not null;
 $$;
+
+
+-- Migration: 20261202200000_admin_single_session.sql
+-- Junta as duas regras para a administração:
+--   * 20261130120536_enforce_admin_mfa: Super Admin só age com MFA verificado e token aal2;
+--   * 20261130110000_single_session: uma conta, um aparelho por vez.
+-- A migration de MFA da administração (posterior) reescreveu private.is_admin() sem a checagem
+-- de sessão ativa; aqui ela volta, mantendo a exigência de MFA.
+create or replace function private.is_admin() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select private.is_platform_admin()
+    and coalesce(auth.jwt() ->> 'aal', 'aal1') = 'aal2'
+    and exists (select 1 from auth.mfa_factors where user_id = auth.uid() and status = 'verified')
+    and private.session_ok();
+$$;
+
+
+-- Migration: 20261202210000_appointment_notifications.sql
+-- Avisos de cancelamento e remarcação.
+--   Espaço (dono/administração) cancela ou remarca  -> aviso para o cliente.
+--   Cliente cancela ou remarca                       -> aviso para o dono e para o profissional do horário.
+-- Os avisos ficam no banco: aparecem em qualquer aparelho até a pessoa marcar como visto.
+-- Gerados por trigger em calendar_entries, então valem para qualquer caminho (app, API, scripts).
+
+create table private.notifications (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  audience text not null check (audience in ('customer', 'team')),
+  kind text not null check (kind in ('cancelled', 'rescheduled')),
+  establishment_id uuid references public.establishments(id) on delete cascade,
+  appointment_id uuid references public.calendar_entries(id) on delete cascade,
+  data jsonb not null default '{}',
+  created_at timestamptz not null default now(),
+  read_at timestamptz
+);
+create index notifications_user_idx on private.notifications(user_id, audience, read_at, created_at desc);
+alter table private.notifications enable row level security;
+revoke all on private.notifications from public, anon, authenticated;
+
+create function private.notify_appointment_change() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_kind text;
+  v_actor uuid := auth.uid();
+  v_data jsonb;
+begin
+  if new.kind <> 'appointment' or new.customer_id is null then return null; end if;
+  if old.status = 'confirmed' and new.status = 'cancelled' then
+    v_kind := 'cancelled';
+  elsif new.status = 'confirmed' and new.starts_at is distinct from old.starts_at then
+    v_kind := 'rescheduled';
+  else
+    return null;
+  end if;
+
+  select jsonb_build_object(
+    'service_name', new.service_name_snapshot,
+    'space_name', e.name,
+    'space_slug', e.slug,
+    'timezone', e.timezone,
+    'starts_at', new.starts_at,
+    'old_starts_at', old.starts_at,
+    'reason', case when v_kind = 'cancelled' then nullif(btrim(coalesce(new.cancellation_reason, '')), '') end,
+    'professional_name', p.display_name,
+    'customer_name', coalesce(pr.display_name, 'Cliente'),
+    'customer_phone', pr.phone)
+  into v_data
+  from public.establishments e
+  join public.professionals p on p.id = new.professional_id
+  left join public.profiles pr on pr.id = new.customer_id
+  where e.id = new.establishment_id;
+
+  if v_actor is not null and v_actor = new.customer_id then
+    -- Cliente mudou: avisa os donos do espaço e quem atende (sem repetir a mesma pessoa).
+    insert into private.notifications (user_id, audience, kind, establishment_id, appointment_id, data)
+    select distinct r.user_id, 'team', v_kind, new.establishment_id, new.id, v_data
+    from (
+      select m.user_id from public.establishment_members m
+      where m.establishment_id = new.establishment_id and m.permission = 'owner'
+      union
+      select pa.user_id from private.professional_accounts pa where pa.professional_id = new.professional_id
+    ) r
+    where r.user_id <> new.customer_id;
+  else
+    -- Espaço (ou administração) mudou: avisa o cliente.
+    insert into private.notifications (user_id, audience, kind, establishment_id, appointment_id, data)
+    values (new.customer_id, 'customer', v_kind, new.establishment_id, new.id, v_data);
+  end if;
+  return null;
+end;
+$$;
+create trigger calendar_entries_notify
+after update of status, starts_at on public.calendar_entries
+for each row execute function private.notify_appointment_change();
+
+-- Avisos da pessoa logada (últimos 30 dias), não vistos primeiro.
+create function private.my_notifications(p_audience text, p_limit integer)
+returns table (id uuid, audience text, kind text, establishment_id uuid, appointment_id uuid, data jsonb,
+  created_at timestamptz, read_at timestamptz)
+language sql stable security definer set search_path = '' as $$
+  select n.id, n.audience, n.kind, n.establishment_id, n.appointment_id, n.data, n.created_at, n.read_at
+  from private.notifications n
+  where n.user_id = auth.uid()
+    and (coalesce(p_audience, '') = '' or n.audience = p_audience)
+    and n.created_at > now() - interval '30 days'
+  order by (n.read_at is null) desc, n.created_at desc
+  limit least(greatest(coalesce(p_limit, 20), 1), 50);
+$$;
+create function public.my_notifications(p_audience text default '', p_limit integer default 20)
+returns table (id uuid, audience text, kind text, establishment_id uuid, appointment_id uuid, data jsonb,
+  created_at timestamptz, read_at timestamptz)
+language sql stable security invoker set search_path = '' as $$ select * from private.my_notifications(p_audience, p_limit) $$;
+
+-- Quantos avisos não vistos, por público ({"customer": n, "team": n}).
+create function private.unread_notifications() returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object(
+    'customer', count(*) filter (where audience = 'customer'),
+    'team', count(*) filter (where audience = 'team'))
+  from private.notifications
+  where user_id = auth.uid() and read_at is null and created_at > now() - interval '30 days';
+$$;
+create function public.unread_notifications() returns jsonb
+language sql stable security invoker set search_path = '' as $$ select private.unread_notifications() $$;
+
+-- Marca como visto: os avisos informados, ou todos de um público.
+create function private.mark_notifications_read(p_ids uuid[], p_audience text) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then raise exception 'Entre na sua conta.' using errcode = '42501'; end if;
+  update private.notifications set read_at = now()
+  where user_id = auth.uid() and read_at is null
+    and ((p_ids is not null and id = any(p_ids)) or (p_ids is null and audience = p_audience));
+end;
+$$;
+create function public.mark_notifications_read(p_ids uuid[] default null, p_audience text default 'customer') returns void
+language sql security invoker set search_path = '' as $$ select private.mark_notifications_read(p_ids, p_audience) $$;
+
+revoke all on function private.notify_appointment_change(),
+  private.my_notifications(text, integer), public.my_notifications(text, integer),
+  private.unread_notifications(), public.unread_notifications(),
+  private.mark_notifications_read(uuid[], text), public.mark_notifications_read(uuid[], text)
+from public, anon, authenticated;
+grant execute on function
+  private.my_notifications(text, integer), public.my_notifications(text, integer),
+  private.unread_notifications(), public.unread_notifications(),
+  private.mark_notifications_read(uuid[], text), public.mark_notifications_read(uuid[], text)
+to authenticated;
+
+
+-- Migration: 20261202220000_rescheduled_status.sql
+-- Marca de remarcação: o agendamento continua "Confirmado", mas guarda quando e por quem foi
+-- remarcado, para aparecer a etiqueta "Remarcado" na agenda do espaço e na do cliente.
+alter table public.calendar_entries
+  add column rescheduled_at timestamptz,
+  add column rescheduled_by text check (rescheduled_by in ('customer', 'space')),
+  add column original_starts_at timestamptz;
+
+create function private.mark_rescheduled() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if new.kind = 'appointment' and new.starts_at is distinct from old.starts_at then
+    new.rescheduled_at := now();
+    new.rescheduled_by := case when auth.uid() is not null and auth.uid() = new.customer_id then 'customer' else 'space' end;
+    -- Guarda o primeiro horário marcado (remarcações seguidas mantêm o original).
+    new.original_starts_at := coalesce(old.original_starts_at, old.starts_at);
+  end if;
+  return new;
+end;
+$$;
+create trigger calendar_entries_mark_rescheduled
+before update of starts_at on public.calendar_entries
+for each row execute function private.mark_rescheduled();
+revoke all on function private.mark_rescheduled() from public, anon, authenticated;
+
+-- Agenda com a marca de remarcação (e filtro "rescheduled").
+drop function public.list_appointments(text, uuid, date, date, text, integer, integer, uuid);
+drop function private.list_appointments(text, uuid, date, date, text, integer, integer, uuid);
+create function private.list_appointments(p_scope text, p_space uuid, p_from date, p_to date, p_status text, p_limit integer, p_offset integer, p_professional uuid)
+returns table (id uuid, establishment_id uuid, space_name text, professional_id uuid, professional_name text, customer_name text, customer_phone text, service_id uuid, service_name text, price_cents integer, starts_at timestamptz, ends_at timestamptz, status text, kind text, timezone text,
+  payment_status text, payment_due_cents integer, payment_claimed_at timestamptz, payment_method text, space_payment_methods text[],
+  rescheduled_at timestamptz, rescheduled_by text, original_starts_at timestamptz, total_count bigint)
+language plpgsql stable security definer set search_path = '' as $$
+declare v_all boolean := true;
+begin
+  if auth.uid() is null or p_scope not in ('admin', 'space', 'customer', 'work') or (p_scope = 'admin' and not private.is_admin())
+    or (p_scope = 'space' and not private.can_access(p_space)) then
+    raise exception 'Agenda não autorizada.' using errcode = '42501';
+  end if;
+  if p_from is null or p_to is null or p_to < p_from or p_to - p_from > 366 then
+    raise exception 'Selecione um período de até 366 dias.' using errcode = '22023';
+  end if;
+  if p_scope = 'space' then v_all := private.is_space_owner(p_space); end if;
+  return query
+  select ce.id, ce.establishment_id, e.name, ce.professional_id, p.display_name, coalesce(pr.display_name, 'Cliente'), pr.phone,
+    ce.service_id, ce.service_name_snapshot, ce.price_cents_snapshot, ce.starts_at, ce.ends_at, ce.status, ce.kind, e.timezone,
+    ce.payment_status, ce.payment_due_cents, ce.payment_claimed_at, ce.payment_method, e.payment_methods,
+    ce.rescheduled_at, ce.rescheduled_by, ce.original_starts_at, count(*) over ()
+  from public.calendar_entries ce
+  join public.establishments e on e.id = ce.establishment_id
+  join public.professionals p on p.id = ce.professional_id
+  left join public.profiles pr on pr.id = ce.customer_id
+  where (p_scope = 'admin' or (p_scope = 'space' and ce.establishment_id = p_space) or (p_scope = 'customer' and ce.customer_id = auth.uid())
+      or (p_scope = 'work' and private.is_my_professional(ce.professional_id)))
+    and (v_all or private.is_my_professional(ce.professional_id))
+    and (p_professional is null or ce.professional_id = p_professional)
+    and (ce.starts_at at time zone e.timezone)::date between p_from and p_to
+    and (coalesce(p_status, '') = '' or ce.status = p_status
+      or (p_status = 'payment_pending' and ce.payment_status = 'pending' and ce.status = 'confirmed')
+      or (p_status = 'rescheduled' and ce.rescheduled_at is not null and ce.status = 'confirmed'))
+  order by ce.starts_at desc, ce.id
+  limit least(greatest(p_limit, 1), 50) offset least(greatest(p_offset, 0), 10000);
+end;
+$$;
+create function public.list_appointments(p_scope text, p_space uuid, p_from date, p_to date, p_status text default '', p_limit integer default 20, p_offset integer default 0, p_professional uuid default null)
+returns table (id uuid, establishment_id uuid, space_name text, professional_id uuid, professional_name text, customer_name text, customer_phone text, service_id uuid, service_name text, price_cents integer, starts_at timestamptz, ends_at timestamptz, status text, kind text, timezone text,
+  payment_status text, payment_due_cents integer, payment_claimed_at timestamptz, payment_method text, space_payment_methods text[],
+  rescheduled_at timestamptz, rescheduled_by text, original_starts_at timestamptz, total_count bigint)
+language sql stable security invoker set search_path = '' as $$
+  select * from private.list_appointments(p_scope, p_space, p_from, p_to, p_status, p_limit, p_offset, p_professional)
+$$;
+
+revoke all on function
+  private.list_appointments(text, uuid, date, date, text, integer, integer, uuid),
+  public.list_appointments(text, uuid, date, date, text, integer, integer, uuid)
+from public, anon, authenticated;
+grant execute on function
+  private.list_appointments(text, uuid, date, date, text, integer, integer, uuid),
+  public.list_appointments(text, uuid, date, date, text, integer, integer, uuid)
+to authenticated;
 
 -- Dados exclusivamente fictícios. Reexecutável sem sobrescrever alterações existentes.
 insert into public.categories (id, name, description, display_order) values

@@ -342,6 +342,85 @@ select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000003'
 select is((select payment_method||'|'||array_to_string(space_payment_methods,',') from public.list_appointments('space','e1000000-0000-4000-8000-000000000001',current_date,current_date+20) where id=:'method_booking'),'cash|cash,credit','Dono vê a forma escolhida na agenda');
 reset role;
 
+-- Uma conta, um aparelho por vez.
+select is(private.hook_custom_access_token('{"user_id":"a0000000-0000-4000-8000-000000000003","authentication_method":"password","claims":{"session_id":"d0000000-0000-4000-8000-00000000000a","sub":"a0000000-0000-4000-8000-000000000003"}}'::jsonb)->'claims'->>'session_id','d0000000-0000-4000-8000-00000000000a','Login marca a sessão ativa e mantém os dados do token');
+select ok(private.hook_custom_access_token('{"user_id":"a0000000-0000-4000-8000-000000000003","authentication_method":"token_refresh","claims":{"session_id":"d0000000-0000-4000-8000-00000000000a"}}'::jsonb) ? 'claims','Sessão ativa renova o token');
+select ok(private.hook_custom_access_token('{"user_id":"a0000000-0000-4000-8000-000000000003","authentication_method":"password","claims":{"session_id":"d0000000-0000-4000-8000-00000000000b"}}'::jsonb) ? 'claims','Login em outro aparelho é aceito');
+select is((private.hook_custom_access_token('{"user_id":"a0000000-0000-4000-8000-000000000003","authentication_method":"token_refresh","claims":{"session_id":"d0000000-0000-4000-8000-00000000000a"}}'::jsonb))->'error'->>'http_code','403','Aparelho antigo não renova mais o token');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000003',true);
+select set_config('request.jwt.claims', json_build_object('session_id','d0000000-0000-4000-8000-00000000000a','amr', json_build_array(json_build_object('method','password','timestamp', extract(epoch from now())::bigint)))::text, true);
+select is(public.session_active(),false,'Aparelho antigo descobre que foi desconectado');
+select throws_ok($$select public.space_payments_allowed('e1000000-0000-4000-8000-000000000001')$$,'42501',null,'Aparelho antigo não acessa o painel');
+select set_config('request.jwt.claims', json_build_object('session_id','d0000000-0000-4000-8000-00000000000b','amr', json_build_array(json_build_object('method','password','timestamp', extract(epoch from now())::bigint)))::text, true);
+select is(public.session_active(),true,'Aparelho novo continua conectado');
+select lives_ok($$select public.space_payments_allowed('e1000000-0000-4000-8000-000000000001')$$,'Aparelho novo acessa o painel');
+select set_config('request.jwt.claims', json_build_object('session_id','d0000000-0000-4000-8000-00000000000a','amr', json_build_array(json_build_object('method','password','timestamp', extract(epoch from now() - interval '1 hour')::bigint)))::text, true);
+select is(public.claim_session(),false,'Aparelho antigo não pega a conta de volta');
+select set_config('request.jwt.claims', json_build_object('session_id','d0000000-0000-4000-8000-00000000000b','amr', json_build_array(json_build_object('method','password','timestamp', extract(epoch from now())::bigint)))::text, true);
+select lives_ok('select public.end_all_sessions()','Sair de todos os aparelhos');
+select is(public.session_active(),false,'Depois de sair de todos, nenhuma sessão continua valendo');
+select set_config('request.jwt.claims', json_build_object('amr', json_build_array(json_build_object('method','password','timestamp', extract(epoch from now())::bigint)))::text, true);
+reset role;
+-- Com duas etapas: só a senha não derruba o aparelho atual.
+select private.hook_custom_access_token('{"user_id":"a0000000-0000-4000-8000-000000000003","authentication_method":"password","claims":{"session_id":"d0000000-0000-4000-8000-00000000000e","aal":"aal2"}}'::jsonb);
+insert into auth.mfa_factors(id,user_id,status,factor_type) values ('c1000000-0000-4000-8000-000000000002','a0000000-0000-4000-8000-000000000003','verified','totp');
+select ok(private.hook_custom_access_token('{"user_id":"a0000000-0000-4000-8000-000000000003","authentication_method":"password","claims":{"session_id":"d0000000-0000-4000-8000-00000000000f","aal":"aal1"}}'::jsonb) ? 'claims','Senha certa sem o código chega na tela do código');
+select is((select session_id::text from private.active_sessions where user_id='a0000000-0000-4000-8000-000000000003'),'d0000000-0000-4000-8000-00000000000e','Só a senha não derruba o aparelho atual');
+set local role authenticated;
+select set_config('request.jwt.claims', json_build_object('session_id','d0000000-0000-4000-8000-00000000000f','aal','aal1','amr', json_build_array(json_build_object('method','password','timestamp', extract(epoch from now())::bigint)))::text, true);
+select is((public.session_status())->>'active','true','Quem está na tela do código não é desconectado');
+select is(public.claim_session(),true,'Sem o código, o app também não troca o aparelho');
+reset role;
+select is((select session_id::text from private.active_sessions where user_id='a0000000-0000-4000-8000-000000000003'),'d0000000-0000-4000-8000-00000000000e','Aparelho atual continua ativo');
+update private.pending_logins set attempted_at = now() - interval '5 minutes' where user_id='a0000000-0000-4000-8000-000000000003';
+set local role authenticated;
+select set_config('request.jwt.claims', json_build_object('session_id','d0000000-0000-4000-8000-00000000000e','aal','aal2','amr', json_build_array(json_build_object('method','totp','timestamp', extract(epoch from now())::bigint)))::text, true);
+select ok((public.session_status())->>'alert_at' is not null,'Aparelho atual é avisado da senha digitada em outro lugar');
+select lives_ok('select public.dismiss_login_alert()','Dono dispensa o aviso');
+select ok((public.session_status())->>'alert_at' is null,'Aviso some depois de dispensado');
+reset role;
+select private.hook_custom_access_token('{"user_id":"a0000000-0000-4000-8000-000000000003","authentication_method":"password","claims":{"session_id":"d0000000-0000-4000-8000-00000000000f","aal":"aal1"}}'::jsonb);
+select ok(private.hook_custom_access_token('{"user_id":"a0000000-0000-4000-8000-000000000003","authentication_method":"totp","claims":{"session_id":"d0000000-0000-4000-8000-00000000000f","aal":"aal2"}}'::jsonb) ? 'claims','Código certo conclui o login');
+select is((select session_id::text from private.active_sessions where user_id='a0000000-0000-4000-8000-000000000003'),'d0000000-0000-4000-8000-00000000000f','Com o código, o aparelho novo assume a conta');
+select is((select count(*) from private.pending_logins where user_id='a0000000-0000-4000-8000-000000000003'),0::bigint,'Login concluído não gera aviso');
+delete from auth.mfa_factors where id='c1000000-0000-4000-8000-000000000002';
+select set_config('request.jwt.claims', json_build_object('amr', json_build_array(json_build_object('method','password','timestamp', extract(epoch from now())::bigint)))::text, true);
+delete from private.active_sessions where user_id='a0000000-0000-4000-8000-000000000003';
+
+-- Avisos de cancelamento e remarcação.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000001',true);
+select public.book_appointment('e2000000-0000-4000-8000-000000000001','e3000000-0000-4000-8000-000000000001',
+  ((current_date + ((3 - extract(dow from current_date)::int + 7) % 7) + 7)::timestamp + time '10:00') at time zone 'America/Fortaleza',
+  'f0000000-0000-4000-8000-0000000000ae', 3000, 30, 'cash') as notice_booking \gset
+select is((public.unread_notifications())->>'team','0','Agendar não gera aviso');
+select lives_ok(format('select public.reschedule_appointment(%L,%L,%L,3000,30)',:'notice_booking',
+  (((current_date + ((3 - extract(dow from current_date)::int + 7) % 7) + 7)::timestamp + time '11:00') at time zone 'America/Fortaleza')::text,
+  'f0000000-0000-4000-8000-0000000000af'),'Cliente remarca');
+select is((public.unread_notifications())->>'customer','0','Quem remarcou não recebe aviso');
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000003',true);
+select is((public.unread_notifications())->>'team','1','Dono é avisado da remarcação feita pelo cliente');
+select is((select rescheduled_by||'|'||(original_starts_at < starts_at)::text from public.list_appointments('space','e1000000-0000-4000-8000-000000000001',current_date,current_date+20) where id=:'notice_booking'),'customer|true','Agenda mostra que foi remarcado pelo cliente e guarda o horário original');
+select is((select count(*) from public.list_appointments('space','e1000000-0000-4000-8000-000000000001',current_date,current_date+20,'rescheduled') where id=:'notice_booking'),1::bigint,'Filtro de remarcados');
+select is((select kind||'|'||(data->>'customer_name') from public.my_notifications('team') limit 1),'rescheduled|Cliente A editado','Aviso traz o tipo e o nome do cliente');
+select lives_ok(format('select public.change_appointment(%L,%L,%L)',:'notice_booking','cancelled','Profissional indisponível'),'Dono cancela com motivo');
+select lives_ok($$select public.mark_notifications_read(null,'team')$$,'Dono marca os avisos como vistos');
+select is((public.unread_notifications())->>'team','0','Avisos vistos somem da contagem');
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000001',true);
+select is((public.unread_notifications())->>'customer','1','Cliente é avisado do cancelamento feito pelo espaço');
+select is((select kind||'|'||(data->>'reason')||'|'||(data->>'space_name') from public.my_notifications('customer') limit 1),'cancelled|Profissional indisponível|Barbearia Estilo','Aviso traz o motivo e o espaço');
+reset role;
+select id as client_notice from private.notifications where user_id='a0000000-0000-4000-8000-000000000001' limit 1 \gset
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000002',true);
+select is((select count(*) from public.my_notifications()),0::bigint,'Outra pessoa não vê os avisos');
+select lives_ok(format('select public.mark_notifications_read(array[%L]::uuid[])',:'client_notice'),'Marcar aviso de outra pessoa não faz nada');
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000001',true);
+select is((public.unread_notifications())->>'customer','1','Aviso do cliente continua não visto');
+select throws_ok('select * from private.notifications','42501',null,'Avisos não são acessíveis direto pela API');
+reset role;
+
 -- Teste grátis e assinatura.
 select is((select status from private.billing_state('e1000000-0000-4000-8000-000000000001')),'trial','Espaço novo começa no teste grátis');
 select ok((select days_left between 6 and 7 from private.billing_state('e1000000-0000-4000-8000-000000000001')),'Teste grátis padrão de 7 dias');
@@ -369,6 +448,15 @@ select is((select blocked from public.admin_billing_list('Barbearia Estilo') whe
 select throws_ok($$select public.admin_save_platform_settings(7,3,'Plano',4990,30,'cpf','123','Zelupia','Cidade','','')$$,'22023',null,'Chave PIX inválida é recusada');
 select lives_ok($$select public.admin_save_platform_settings(7,3,'Plano',4990,30,'email','pix@zelupia.com','Zelupia','Cidade','','')$$,'Chave PIX válida é salva');
 reset role;
+-- Super Admin também segue "uma conta, um aparelho": sessão antiga perde o acesso, mesmo com MFA.
+insert into private.active_sessions(user_id,session_id) values ('a0000000-0000-4000-8000-000000000005','d0000000-0000-4000-8000-0000000000a5');
+select set_config('request.jwt.claims', json_build_object('session_id','d0000000-0000-4000-8000-0000000000a6','aal','aal2','amr', json_build_array(json_build_object('method','totp','timestamp', extract(epoch from now())::bigint)))::text, true);
+set local role authenticated;
+select throws_ok('select public.admin_platform_settings()','42501',null,'Super Admin em aparelho antigo perde o acesso');
+select set_config('request.jwt.claims', json_build_object('session_id','d0000000-0000-4000-8000-0000000000a5','aal','aal2','amr', json_build_array(json_build_object('method','totp','timestamp', extract(epoch from now())::bigint)))::text, true);
+select lives_ok('select public.admin_platform_settings()','Super Admin no aparelho ativo continua com acesso');
+reset role;
+delete from private.active_sessions where user_id='a0000000-0000-4000-8000-000000000005';
 delete from private.platform_admins where user_id='a0000000-0000-4000-8000-000000000005';
 select set_config('request.jwt.claims', json_build_object('amr', json_build_array(json_build_object('method','password','timestamp', extract(epoch from now())::bigint)))::text, true);
 select * from finish();

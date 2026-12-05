@@ -27,6 +27,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       // Código das duas etapas aceito: libera na hora (sem esperar a nova consulta de acessos).
       if (event === 'MFA_CHALLENGE_VERIFIED') setMfa({ hasMfa: true, pending: false });
+      // Login novo: esta sessão passa a ser a única ativa da conta (os outros aparelhos saem).
+      // Fora do callback (setTimeout): chamar o Supabase dentro dele pode travar a troca de sessão.
+      // Com duas etapas, a troca de aparelho só vale depois do código (MFA_CHALLENGE_VERIFIED).
+      if (next && ((event === 'SIGNED_IN' && !sameUser) || event === 'MFA_CHALLENGE_VERIFIED'))
+        window.setTimeout(() => void client.rpc('claim_session'), 0);
       if (event === 'PASSWORD_RECOVERY') setRecovery(true);
       if (event === 'SIGNED_OUT') {
         setRecovery(false);

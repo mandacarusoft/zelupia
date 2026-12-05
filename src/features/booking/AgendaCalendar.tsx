@@ -188,6 +188,9 @@ export function AgendaCalendar({
                 <span className="badge-row">
                   {item.status === 'cancelled' && <span className="status-badge cancelled">Cancelado</span>}
                   {item.status === 'completed' && <span className="status-badge completed">Concluído</span>}
+                  {item.status !== 'cancelled' && item.rescheduled_at && (
+                    <span className="status-badge rescheduled">Remarcado</span>
+                  )}
                   {item.status !== 'cancelled' && item.payment_status === 'pending' && (
                     <span className="status-badge pending">Aguardando pagamento</span>
                   )}
