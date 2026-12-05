@@ -198,7 +198,7 @@ export function CatalogPage({
             <button className={!category && sort === 'name' ? 'chip chosen' : 'chip'} onClick={clear}>
               Todos os espaços
             </button>
-            <span className="chip">Catálogo no PostgreSQL local</span>
+            
           </div>
           <label className="sort-control">
             <ArrowDownWideNarrow size={16} />
@@ -218,9 +218,9 @@ export function CatalogPage({
         </div>
         <p className="result-count" role="status" aria-live="polite">
           {loading
-            ? 'Consultando banco local…'
+            ? 'Buscando espaços…'
             : `${total} ${total === 1 ? 'espaço encontrado' : 'espaços encontrados'}`}
-          <span> · Dados de exemplo armazenados no banco local</span>
+          
         </p>
         {error ? (
           <div className="empty-state" role="alert">
