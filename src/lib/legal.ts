@@ -4,17 +4,17 @@
 export const LEGAL_VERSION = '2026-11-20';
 export const LEGAL_UPDATED_AT = '20 de novembro de 2026';
 
-// Dados da empresa exibidos nos documentos. Substitua os valores entre colchetes
-// antes de publicar; enquanto houver colchetes, as páginas mostram aviso de rascunho.
+// Dados públicos configurados por ambiente (ver .env.production.example).
+// Os fallbacks servem apenas para desenvolvimento; build:production exige os dados reais.
 export const LEGAL_COMPANY = {
   brand: 'Zelupia',
-  legalName: '  Zelupia Agendamentos',
-  document: '[CNPJ ou CPF do responsável]',
-  address: 'Distrito Canauna',
-  contactEmail: 'ItinhoCanauna@gmail.com',
-  dpoName: '[NOME DO ENCARREGADO DE DADOS]',
-  dpoEmail: '[E-MAIL DO ENCARREGADO DE DADOS]',
-  forumCity: 'Ipaumirim/CE',
+  legalName: import.meta.env.VITE_LEGAL_NAME || 'Zelupia Agendamentos',
+  document: import.meta.env.VITE_LEGAL_DOCUMENT || '[CNPJ ou CPF do responsável]',
+  address: import.meta.env.VITE_LEGAL_ADDRESS || 'Distrito Canauna',
+  contactEmail: import.meta.env.VITE_LEGAL_CONTACT_EMAIL || 'ItinhoCanauna@gmail.com',
+  dpoName: import.meta.env.VITE_LEGAL_DPO_NAME || '[CONTATO DE PRIVACIDADE]',
+  dpoEmail: import.meta.env.VITE_LEGAL_DPO_EMAIL || '[E-MAIL DE PRIVACIDADE]',
+  forumCity: import.meta.env.VITE_LEGAL_FORUM_CITY || 'Ipaumirim/CE',
 };
 
 export const legalHasPlaceholders = () => Object.values(LEGAL_COMPANY).some((value) => value.startsWith('['));

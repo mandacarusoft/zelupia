@@ -9,15 +9,15 @@
     "preview": "vite preview --host 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "vitest run",
-    "db:start": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/local-supabase.ps1 start",
-    "db:stop": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/local-supabase.ps1 stop",
-    "db:status": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/local-supabase.ps1 status",
-    "db:migrate": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/local-supabase.ps1 migrate",
-    "db:seed": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/local-supabase.ps1 seed",
-    "db:test": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/local-supabase.ps1 test",
-    "db:types": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/local-supabase.ps1 types",
-    "db:env": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/local-supabase.ps1 env",
+    "test": "vitest run src && node --test scripts/tests/*.test.mjs",
+    "db:start": "node scripts/local-supabase.mjs start",
+    "db:stop": "node scripts/local-supabase.mjs stop",
+    "db:status": "node scripts/local-supabase.mjs status",
+    "db:migrate": "node scripts/local-supabase.mjs migrate",
+    "db:seed": "node scripts/local-supabase.mjs seed",
+    "db:test": "node scripts/local-supabase.mjs test",
+    "db:types": "node scripts/local-supabase.mjs types",
+    "db:env": "node scripts/local-supabase.mjs env",
     "db:smoke": "node scripts/smoke-local.mjs",
     "db:test:flows": "node scripts/test-dashboards.mjs",
     "db:test:auth": "node scripts/test-auth-recovery.mjs",
@@ -28,7 +28,13 @@
     "diagnostico:agenda": "node scripts/diagnose-agenda.mjs",
     "db:export": "node scripts/export-sql.mjs",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "check:production": "node scripts/check-production.mjs",
+    "build:production": "npm run check:production && npm run build",
+    "db:check": "npm run db:test && npm run db:smoke && npm run db:test:flows && npm run db:test:auth",
+    "db:backup": "node scripts/local-supabase.mjs backup",
+    "test:e2e": "playwright test",
+    "db:test:restore": "node scripts/test-restore.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.119.0",
@@ -42,6 +48,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
+    "@playwright/test": "1.65.1",
     "@types/node": "^24.0.0",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.0.0",
@@ -52,12 +59,13 @@
     "eslint-plugin-react-refresh": "^0.4.0",
     "globals": "^16.0.0",
     "prettier": "3.6.2",
+    "supabase": "3.4.0",
     "typescript": "~5.9.0",
     "typescript-eslint": "^8.0.0",
     "vite": "^8.0.0",
     "vitest": "^4.0.0"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12.0"
   }
 }

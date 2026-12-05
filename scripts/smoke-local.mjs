@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { dockerExecSync, localDatabaseContainer } from './lib/local-docker.mjs';
 import { readFile } from 'node:fs/promises';
 import { createClient } from '@supabase/supabase-js';
 
 const env = Object.fromEntries(
-  (await readFile('.env.local', 'utf8'))
+  (await readFile(process.env.LOCAL_ENV_FILE || '.env.local', 'utf8'))
     .split(/\r?\n/)
     .filter((line) => line.includes('='))
     .map((line) => {
@@ -83,25 +83,8 @@ try {
   if (createdUsers.length) {
     assert.ok(createdUsers.every((id) => /^[0-9a-f-]{36}$/.test(id)));
     const sql = `delete from auth.users where id in (${createdUsers.map((id) => `'${id}'::uuid`).join(',')}) and email like 'zelupia-smoke-%@example.test';`;
-    execFileSync(
-      'wsl',
-      [
-        '-d',
-        'Ubuntu-24.04',
-        '--',
-        'docker',
-        'exec',
-        '-i',
-        'supabase_db_zelupia',
-        'psql',
-        '-U',
-        'postgres',
-        '-d',
-        'postgres',
-        '-v',
-        'ON_ERROR_STOP=1',
-        '-q',
-      ],
+    dockerExecSync(
+      ['exec', '-i', localDatabaseContainer, 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q'],
       { input: sql, stdio: ['pipe', 'pipe', 'pipe'] },
     );
     console.log('Identidades de teste removidas; dados do catálogo preservados.');

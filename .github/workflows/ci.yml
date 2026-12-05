@@ -1,10 +1,9 @@
-# Verificações automáticas do front-end. Não faz deploy nem acessa nenhum Supabase:
-# os testes de banco (db:test, db:smoke...) continuam sendo executados localmente.
+# Somente validação. Este workflow não publica nem acessa projetos hospedados.
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
 
 permissions:
@@ -14,8 +13,10 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -24,8 +25,33 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+      - run: npm audit --omit=dev --audit-level=high
       - run: npm run build
       - name: SQL consolidado em dia com as migrations
         run: |
           npm run db:export
           git diff --exit-code -- database/
+
+  database-and-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Supabase descartável do runner, migrations e seed fictício
+        run: npm run db:start
+      - run: npm run db:env
+      - run: npm run db:check
+      - run: npm run db:test:restore
+      - run: npm run build
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - name: Encerrar somente a stack do runner
+        if: always()
+        run: npm run db:stop

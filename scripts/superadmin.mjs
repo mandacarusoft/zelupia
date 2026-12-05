@@ -8,7 +8,7 @@
 // "definir" cria a conta se ela ainda não existir (já confirmada) e concede o acesso total.
 // O e-mail fica salvo em .tools/superadmin.local.json (ignorado pelo Git) para ser reaplicado.
 // Roda só pelo terminal, direto no banco local: o navegador nunca consegue se promover.
-import { execFileSync } from 'node:child_process';
+import { dockerExecSync, localDatabaseContainer } from './lib/local-docker.mjs';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
@@ -32,16 +32,11 @@ function sql(query) {
     return '';
   }
   try {
-    return execFileSync(
-      'wsl',
+    return dockerExecSync(
       [
-        '-d',
-        'Ubuntu-24.04',
-        '--',
-        'docker',
         'exec',
         '-i',
-        'supabase_db_zelupia',
+        localDatabaseContainer,
         'psql',
         '-U',
         'postgres',

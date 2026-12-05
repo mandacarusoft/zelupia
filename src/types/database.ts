@@ -11,10 +11,10 @@ export type Database = {
                   }
                   ComputedFields: never
                   Insert: {
-                    "buffer_minutes_snapshot"?: number | null,"cancellation_reason"?: string | null,"created_at"?: string,"customer_id"?: string | null,"duration_minutes_snapshot"?: number | null,"ends_at": string,"establishment_id": string,"id"?: string,"idempotency_key"?: string | null,"kind": string,"price_cents_snapshot"?: number | null,"professional_id": string,"service_id"?: string | null,"service_name_snapshot"?: string | null,"starts_at": string,"status"?: string
+                    "buffer_minutes_snapshot"?: number | null,"cancellation_reason"?: string | null,"created_at"?: string,"customer_id"?: string | null,"duration_minutes_snapshot"?: number | null,"ends_at": string,"establishment_id": string,"id"?: string,"idempotency_key"?: string | null,"kind": string,"payment_claimed_at"?: string | null,"payment_confirmed_at"?: string | null,"payment_due_cents"?: number | null,"payment_method"?: string | null,"payment_status"?: string | null,"price_cents_snapshot"?: number | null,"professional_id": string,"service_id"?: string | null,"service_name_snapshot"?: string | null,"starts_at": string,"status"?: string
                   }
                   Update: {
-                    "buffer_minutes_snapshot"?: number | null,"cancellation_reason"?: string | null,"created_at"?: string,"customer_id"?: string | null,"duration_minutes_snapshot"?: number | null,"ends_at"?: string,"establishment_id"?: string,"id"?: string,"idempotency_key"?: string | null,"kind"?: string,"price_cents_snapshot"?: number | null,"professional_id"?: string,"service_id"?: string | null,"service_name_snapshot"?: string | null,"starts_at"?: string,"status"?: string
+                    "buffer_minutes_snapshot"?: number | null,"cancellation_reason"?: string | null,"created_at"?: string,"customer_id"?: string | null,"duration_minutes_snapshot"?: number | null,"ends_at"?: string,"establishment_id"?: string,"id"?: string,"idempotency_key"?: string | null,"kind"?: string,"payment_claimed_at"?: string | null,"payment_confirmed_at"?: string | null,"payment_due_cents"?: number | null,"payment_method"?: string | null,"payment_status"?: string | null,"price_cents_snapshot"?: number | null,"professional_id"?: string,"service_id"?: string | null,"service_name_snapshot"?: string | null,"starts_at"?: string,"status"?: string
                   }
                   Relationships: [
                     {
@@ -73,14 +73,14 @@ isOneToOne: false
                   ]
                 },"establishments": {
                   Row: {
-                    "cancellation_notice_minutes": number,"category_id": string,"city": string,"cover_path": string | null,"created_at": string,"description": string,"id": string,"image_path": string,"ibge_code": string | null,"is_demo": boolean,"logo_path": string | null,"name": string,"neighborhood": string,"payment_methods": string[],"postal_code": string | null,"published": boolean,"review_status": string,"slug": string,"state_code": string,"street": string | null,"street_number": string | null,"timezone": string
+                    "cancellation_notice_minutes": number,"category_id": string,"city": string,"cover_path": string | null,"created_at": string,"description": string,"ibge_code": string | null,"id": string,"image_path": string,"is_demo": boolean,"logo_path": string | null,"name": string,"neighborhood": string,"payment_methods": (string)[],"postal_code": string | null,"published": boolean,"review_status": string,"slug": string,"state_code": string,"street": string | null,"street_number": string | null,"timezone": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "cancellation_notice_minutes"?: number,"category_id": string,"city": string,"cover_path"?: string | null,"created_at"?: string,"description"?: string,"id"?: string,"image_path"?: string,"is_demo"?: boolean,"logo_path"?: string | null,"name": string,"neighborhood": string,"published"?: boolean,"review_status"?: string,"slug": string,"state_code"?: string,"timezone"?: string
+                    "cancellation_notice_minutes"?: number,"category_id": string,"city": string,"cover_path"?: string | null,"created_at"?: string,"description"?: string,"ibge_code"?: string | null,"id"?: string,"image_path"?: string,"is_demo"?: boolean,"logo_path"?: string | null,"name": string,"neighborhood": string,"payment_methods"?: (string)[],"postal_code"?: string | null,"published"?: boolean,"review_status"?: string,"slug": string,"state_code"?: string,"street"?: string | null,"street_number"?: string | null,"timezone"?: string
                   }
                   Update: {
-                    "cancellation_notice_minutes"?: number,"category_id"?: string,"city"?: string,"cover_path"?: string | null,"created_at"?: string,"description"?: string,"id"?: string,"image_path"?: string,"is_demo"?: boolean,"logo_path"?: string | null,"name"?: string,"neighborhood"?: string,"published"?: boolean,"review_status"?: string,"slug"?: string,"state_code"?: string,"timezone"?: string
+                    "cancellation_notice_minutes"?: number,"category_id"?: string,"city"?: string,"cover_path"?: string | null,"created_at"?: string,"description"?: string,"ibge_code"?: string | null,"id"?: string,"image_path"?: string,"is_demo"?: boolean,"logo_path"?: string | null,"name"?: string,"neighborhood"?: string,"payment_methods"?: (string)[],"postal_code"?: string | null,"published"?: boolean,"review_status"?: string,"slug"?: string,"state_code"?: string,"street"?: string | null,"street_number"?: string | null,"timezone"?: string
                   }
                   Relationships: [
                     {
@@ -143,10 +143,10 @@ isOneToOne: false
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"display_name": string,"id": string,"phone"?: string | null
+                    "avatar_path"?: string | null,"created_at"?: string,"display_name": string,"id": string,"phone"?: string | null
                   }
                   Update: {
-                    "created_at"?: string,"display_name"?: string,"id"?: string,"phone"?: string | null
+                    "avatar_path"?: string | null,"created_at"?: string,"display_name"?: string,"id"?: string,"phone"?: string | null
                   }
                   Relationships: [
                     
@@ -208,19 +208,21 @@ isOneToOne: false
                            },
 "admin_billing_list":
 { Args: { "p_limit"?: number,"p_offset"?: number,"p_query"?: string,"p_status"?: string }; Returns: {
-              "admin_note": string,"blocked": boolean,"city": string,"created_at": string,"days_left": number | null,"ends_at": string | null,"id": string,"last_payment_at": string | null,"name": string,"owner_email": string | null,"owner_name": string | null,"paid_until": string | null,"plan_status": string,"review_status": string,"status": string,"total_count": number,"trial_ends_at": string | null
+              "admin_note": string,"blocked": boolean,"city": string,"created_at": string,"days_left": number,"ends_at": string,"id": string,"last_payment_at": string,"name": string,"owner_email": string,"owner_name": string,"paid_until": string,"plan_status": string,"review_status": string,"status": string,"total_count": number,"trial_ends_at": string
+            }[]
+                           },
+"admin_customers":
+{ Args: { "p_limit"?: number,"p_offset"?: number,"p_query"?: string }; Returns: {
+              "appointments": number,"created_at": string,"display_name": string,"email": string,"id": string,"phone": string,"total_count": number
             }[]
                            },
 "admin_payment_spaces":
 { Args: { "p_allowed"?: string,"p_limit"?: number,"p_offset"?: number,"p_query"?: string }; Returns: {
-              "allowed": boolean,"allowed_at": string | null,"city": string,"configured": boolean,"enabled": boolean,"id": string,"name": string,"owner_email": string | null,"owner_name": string | null,"total_count": number
+              "allowed": boolean,"allowed_at": string,"city": string,"configured": boolean,"enabled": boolean,"id": string,"name": string,"owner_email": string,"owner_name": string,"total_count": number
             }[]
                            },
 "admin_platform_settings":
 { Args: Record<PropertyKey, never>; Returns: Json
-                           },
-"admin_set_payments_allowed":
-{ Args: { "p_allowed": boolean,"p_space": string }; Returns: undefined
                            },
 "admin_save_platform_settings":
 { Args: { "p_grace_days": number,"p_instructions": string,"p_period_days": number,"p_pix_city": string,"p_pix_holder": string,"p_pix_key": string,"p_pix_key_type": string,"p_plan_name": string,"p_price_cents": number,"p_support": string,"p_trial_days": number }; Returns: undefined
@@ -228,10 +230,8 @@ isOneToOne: false
 "admin_set_billing":
 { Args: { "p_action": string,"p_days"?: number,"p_note"?: string,"p_space": string,"p_until"?: string }; Returns: undefined
                            },
-"admin_customers":
-{ Args: { "p_limit"?: number,"p_offset"?: number,"p_query"?: string }; Returns: {
-              "appointments": number,"created_at": string,"display_name": string,"email": string,"id": string,"phone": string,"total_count": number
-            }[]
+"admin_set_payments_allowed":
+{ Args: { "p_allowed": boolean,"p_space": string }; Returns: undefined
                            },
 "audit_events":
 { Args: { "p_limit"?: number,"p_offset"?: number }; Returns: {
@@ -247,7 +247,10 @@ isOneToOne: false
 { Args: { "p_end": string,"p_professional": string,"p_start": string }; Returns: string
                            },
 "book_appointment":
-{ Args: { "p_expected_duration": number,"p_expected_price": number,"p_key": string,"p_payment_method"?: string | null,"p_professional": string,"p_service": string,"p_starts_at": string }; Returns: string
+{ Args: { "p_expected_duration": number,"p_expected_price": number,"p_key": string,"p_payment_method"?: string,"p_professional": string,"p_service": string,"p_starts_at": string }; Returns: string
+                           },
+"booking_payment_info":
+{ Args: { "p_space": string }; Returns: Json
                            },
 "catalog_cities":
 { Args: Record<PropertyKey, never>; Returns: {
@@ -257,32 +260,24 @@ isOneToOne: false
 "change_appointment":
 { Args: { "p_id": string,"p_reason"?: string,"p_status": string }; Returns: undefined
                            },
+"claim_payment":
+{ Args: { "p_id": string }; Returns: undefined
+                           },
 "create_block":
 { Args: { "p_ends_at": string,"p_professional": string,"p_starts_at": string }; Returns: string
                            },
 "create_space":
 { Args: { "p_category": string,"p_city": string,"p_marketing"?: boolean,"p_name": string,"p_neighborhood": string,"p_terms_version": string }; Returns: string
                            },
-"give_professional_access":
-{ Args: { "p_email": string,"p_password"?: string,"p_professional": string }; Returns: string
-                           },
-"booking_payment_info":
-{ Args: { "p_space": string }; Returns: Json
-                           },
-"claim_payment":
-{ Args: { "p_id": string }; Returns: undefined
-                           },
 "dashboard_metrics":
 { Args: { "p_from": string,"p_space": string,"p_to": string }; Returns: Json
                            },
-"list_appointments":
-{ Args: { "p_from": string,"p_limit"?: number,"p_offset"?: number,"p_scope": string,"p_professional"?: string,"p_space": string,"p_status"?: string,"p_to": string }; Returns: {
-              "customer_name": string,"customer_phone": string,"ends_at": string,"establishment_id": string,"id": string,"kind": string,"payment_claimed_at": string | null,"payment_due_cents": number | null,"payment_method": string | null,"payment_status": string | null,"price_cents": number,"professional_id": string,"professional_name": string,"service_id": string,"service_name": string,"space_name": string,"space_payment_methods": string[],"starts_at": string,"status": string,"timezone": string,"total_count": number
-            }[]
+"give_professional_access":
+{ Args: { "p_email": string,"p_password"?: string,"p_professional": string }; Returns: string
                            },
-"my_work":
-{ Args: Record<PropertyKey, never>; Returns: {
-              "establishment_id": string,"establishment_name": string,"permission": string,"professional_id": string | null,"professional_name": string | null,"professional_photo": string | null
+"list_appointments":
+{ Args: { "p_from": string,"p_limit"?: number,"p_offset"?: number,"p_professional"?: string,"p_scope": string,"p_space": string,"p_status"?: string,"p_to": string }; Returns: {
+              "customer_name": string,"customer_phone": string,"ends_at": string,"establishment_id": string,"id": string,"kind": string,"payment_claimed_at": string,"payment_due_cents": number,"payment_method": string,"payment_status": string,"price_cents": number,"professional_id": string,"professional_name": string,"service_id": string,"service_name": string,"space_name": string,"space_payment_methods": (string)[],"starts_at": string,"status": string,"timezone": string,"total_count": number
             }[]
                            },
 "mark_payment":
@@ -298,11 +293,16 @@ isOneToOne: false
               "accepted": boolean,"current_version": string
             }[]
                            },
-"reschedule_appointment":
-{ Args: { "p_expected_duration": number,"p_expected_price": number,"p_id": string,"p_key": string,"p_starts_at": string }; Returns: string
+"my_work":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "establishment_id": string,"establishment_name": string,"permission": string,"professional_id": string,"professional_name": string,"professional_photo": string
+            }[]
                            },
 "remove_professional_access":
 { Args: { "p_professional": string }; Returns: undefined
+                           },
+"reschedule_appointment":
+{ Args: { "p_expected_duration": number,"p_expected_price": number,"p_id": string,"p_key": string,"p_starts_at": string }; Returns: string
                            },
 "review_space":
 { Args: { "p_id": string,"p_status": string }; Returns: undefined
@@ -316,6 +316,9 @@ isOneToOne: false
 "save_hours":
 { Args: { "p_end": number,"p_id": string,"p_professional": string,"p_remove"?: boolean,"p_start": number,"p_weekday": number }; Returns: string
                            },
+"save_payment_methods":
+{ Args: { "p_methods": (string)[],"p_space": string }; Returns: undefined
+                           },
 "save_professional":
 { Args: { "p_active": boolean,"p_bio": string,"p_id": string,"p_name": string,"p_services": (string)[],"p_space": string }; Returns: string
                            },
@@ -325,25 +328,22 @@ isOneToOne: false
 "save_space":
 { Args: { "p_category": string,"p_city": string,"p_description": string,"p_id": string,"p_name": string,"p_neighborhood": string,"p_notice": number,"p_timezone": string }; Returns: undefined
                            },
+"save_space_address":
+{ Args: { "p_city": string,"p_ibge": string,"p_neighborhood": string,"p_number": string,"p_postal_code": string,"p_space": string,"p_state": string,"p_street": string }; Returns: undefined
+                           },
+"save_space_payment_settings":
+{ Args: { "p_deposit_percent": number,"p_enabled": boolean,"p_instructions": string,"p_pix_city": string,"p_pix_holder": string,"p_pix_key": string,"p_pix_key_type": string,"p_space": string,"p_whatsapp": string }; Returns: undefined
+                           },
 "search_catalog":
 { Args: { "p_category"?: string,"p_city": string,"p_limit"?: number,"p_offset"?: number,"p_query"?: string,"p_sort"?: string }; Returns: {
               "category_id": string,"city": string,"cover_path": string,"description": string,"id": string,"image_path": string,"is_demo": boolean,"logo_path": string,"name": string,"neighborhood": string,"price_cents": number,"slug": string,"total_count": number
             }[]
                            },
-"save_payment_methods":
-{ Args: { "p_methods": string[],"p_space": string }; Returns: undefined
-                           },
-"save_space_payment_settings":
-{ Args: { "p_deposit_percent": number,"p_enabled": boolean,"p_instructions": string,"p_pix_city": string,"p_pix_holder": string,"p_pix_key": string,"p_pix_key_type": string,"p_space": string,"p_whatsapp": string }; Returns: undefined
-                           },
-"save_space_address":
-{ Args: { "p_city": string,"p_ibge": string,"p_neighborhood": string,"p_number": string,"p_postal_code": string,"p_space": string,"p_state": string,"p_street": string }; Returns: undefined
-                           },
-"set_payment_method":
-{ Args: { "p_id": string,"p_method": string | null }; Returns: undefined
-                           },
 "set_my_avatar":
 { Args: { "p_path": string }; Returns: string
+                           },
+"set_payment_method":
+{ Args: { "p_id": string,"p_method": string }; Returns: undefined
                            },
 "set_professional_photo":
 { Args: { "p_path": string,"p_professional": string }; Returns: string
@@ -357,12 +357,6 @@ isOneToOne: false
 "space_billing":
 { Args: { "p_space": string }; Returns: Json
                            },
-"space_payments_allowed":
-{ Args: { "p_space": string }; Returns: boolean
-                           },
-"space_payment_settings":
-{ Args: { "p_space": string }; Returns: Json
-                           },
 "space_marketing_consent":
 { Args: { "p_space": string }; Returns: boolean
                            },
@@ -371,9 +365,15 @@ isOneToOne: false
               "display_name": string,"email": string,"permission": string,"user_id": string
             }[]
                            },
+"space_payment_settings":
+{ Args: { "p_space": string }; Returns: Json
+                           },
+"space_payments_allowed":
+{ Args: { "p_space": string }; Returns: boolean
+                           },
 "team_members":
 { Args: { "p_space": string }; Returns: {
-              "display_name": string,"email": string,"pending_password": boolean,"permission": string,"professional_id": string | null,"professional_name": string | null,"user_id": string
+              "display_name": string,"email": string,"pending_password": boolean,"permission": string,"professional_id": string,"professional_name": string,"user_id": string
             }[]
                            },
 "trial_offer":

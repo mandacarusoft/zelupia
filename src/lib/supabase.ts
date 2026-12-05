@@ -22,6 +22,6 @@ export const supabase =
       })
     : null;
 export function requireSupabase() {
-  if (!supabase) throw new Error('Configure o Supabase local em .env.local e reinicie o Vite.');
+  if (!supabase) throw new Error('O serviço está indisponível. Tente novamente em instantes.');
   return supabase;
 }

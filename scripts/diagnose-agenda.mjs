@@ -1,5 +1,5 @@
 // Por que um espaço não mostra horários? npm run diagnostico:agenda -- "Nome do espaço"
-import { execFileSync } from 'node:child_process';
+import { dockerExecSync, localDatabaseContainer } from './lib/local-docker.mjs';
 import { randomBytes } from 'node:crypto';
 
 const name = process.argv.slice(2).join(' ').trim();
@@ -7,26 +7,8 @@ const tag = `zl${randomBytes(6).toString('hex')}`;
 const lit = (value) => `$${tag}$${value}$${tag}$`;
 function sql(query) {
   try {
-    return execFileSync(
-      'wsl',
-      [
-        '-d',
-        'Ubuntu-24.04',
-        '--',
-        'docker',
-        'exec',
-        '-i',
-        'supabase_db_zelupia',
-        'psql',
-        '-U',
-        'postgres',
-        '-d',
-        'postgres',
-        '-q',
-        '-At',
-        '-F',
-        ' | ',
-      ],
+    return dockerExecSync(
+      ['exec', '-i', localDatabaseContainer, 'psql', '-U', 'postgres', '-d', 'postgres', '-q', '-At', '-F', ' | '],
       { input: query, stdio: ['pipe', 'pipe', 'pipe'] },
     )
       .toString()

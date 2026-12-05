@@ -1,4 +1,4 @@
-﻿begin;
+begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 select no_plan();
@@ -171,6 +171,19 @@ reset role;
 insert into private.platform_admins(user_id) values ('a0000000-0000-4000-8000-000000000005') on conflict do nothing;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000005',true);
+select is((select is_admin from public.my_access() limit 1),true,'Admin sem MFA descobre somente o próprio vínculo para ativar duas etapas');
+select throws_ok($$select public.admin_customers()$$,'42501',null,'Admin sem fator MFA não acessa clientes pela API');
+select throws_ok($$select public.audit_events()$$,'42501',null,'Admin sem fator MFA não acessa auditoria pela API');
+select throws_ok($$select public.admin_set_billing('e1000000-0000-4000-8000-000000000001','suspend')$$,'42501',null,'Admin sem MFA não altera assinatura por RPC');
+reset role;
+insert into auth.mfa_factors(id,user_id,status,factor_type,created_at,updated_at) values ('c1000000-0000-4000-8000-000000000005','a0000000-0000-4000-8000-000000000005','verified','totp',now(),now());
+set local role authenticated;
+select throws_ok($$select public.admin_customers()$$,'42501',null,'Admin com fator cadastrado e token aal1 continua bloqueado');
+select set_config('request.jwt.claims', json_build_object('aal','aal2','amr', json_build_array(json_build_object('method','totp','timestamp', extract(epoch from now())::bigint)))::text, true);
+reset role;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000005',true);
 select lives_ok($$select public.admin_set_payments_allowed('e1000000-0000-4000-8000-000000000001',true)$$,'Administração libera o PIX do espaço');
 select is((select allowed from public.admin_payment_spaces('Barbearia Estilo') where id='e1000000-0000-4000-8000-000000000001'),true,'Lista da administração mostra o espaço liberado');
 select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000003',true);
@@ -205,6 +218,7 @@ select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000003'
 select throws_ok($$select public.save_space_payment_settings('e1000000-0000-4000-8000-000000000001',false,'email','pix@barbearia.invalid','Barbearia Estilo','Cidade',50,'','')$$,'42501',null,'Desligado pela administração, o dono não altera o PIX');
 reset role;
 delete from private.platform_admins where user_id='a0000000-0000-4000-8000-000000000005';
+select set_config('request.jwt.claims', json_build_object('amr', json_build_array(json_build_object('method','password','timestamp', extract(epoch from now())::bigint)))::text, true);
 set local role authenticated;
 reset role;
 -- Foto de perfil.
@@ -283,7 +297,7 @@ select lives_ok($$select public.save_space('e1000000-0000-4000-8000-000000000001
 select set_config('request.jwt.claims', json_build_object('amr', json_build_array(json_build_object('method','password','timestamp', extract(epoch from now())::bigint)))::text, true);
 select throws_ok($$select public.give_professional_access('e2000000-0000-4000-8000-000000000009','fraca@func.invalid','senhafraca12')$$,'22023',null,'Senha provisória fraca é recusada');
 reset role;
-insert into auth.mfa_factors(id,user_id,status,factor_type) values ('c1000000-0000-4000-8000-000000000001','a0000000-0000-4000-8000-000000000003','verified','totp');
+insert into auth.mfa_factors(id,user_id,status,factor_type,created_at,updated_at) values ('c1000000-0000-4000-8000-000000000001','a0000000-0000-4000-8000-000000000003','verified','totp',now(),now());
 set local role authenticated;
 select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000003',true);
 select throws_ok($$select public.save_space('e1000000-0000-4000-8000-000000000001','Barbearia Estilo','Corte e barba','rls-barbearia','Cidade Teste RLS','Centro','America/Fortaleza',120)$$,'42501',null,'Com duas etapas ativadas, só a senha não basta');
@@ -345,6 +359,7 @@ select throws_ok('select public.admin_platform_settings()','42501',null,'Configu
 select throws_ok('select * from private.space_billing','42501',null,'Dados de cobrança não são acessíveis pela API');
 reset role;
 insert into private.platform_admins(user_id) values ('a0000000-0000-4000-8000-000000000005') on conflict do nothing;
+select set_config('request.jwt.claims', json_build_object('aal','aal2','amr', json_build_array(json_build_object('method','totp','timestamp', extract(epoch from now())::bigint)))::text, true);
 set local role authenticated;
 select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000005',true);
 select lives_ok($$select public.admin_set_billing('e1000000-0000-4000-8000-000000000001','register_payment')$$,'Administração registra pagamento');
@@ -355,5 +370,6 @@ select throws_ok($$select public.admin_save_platform_settings(7,3,'Plano',4990,3
 select lives_ok($$select public.admin_save_platform_settings(7,3,'Plano',4990,30,'email','pix@zelupia.com','Zelupia','Cidade','','')$$,'Chave PIX válida é salva');
 reset role;
 delete from private.platform_admins where user_id='a0000000-0000-4000-8000-000000000005';
+select set_config('request.jwt.claims', json_build_object('amr', json_build_array(json_build_object('method','password','timestamp', extract(epoch from now())::bigint)))::text, true);
 select * from finish();
 rollback;

@@ -1,4 +1,4 @@
-﻿# Testar os painéis
+# Testar os painéis
 
 ## Acessos locais
 
@@ -10,7 +10,7 @@ Abrir .tools/acessos.local.txt no editor para obter os três acessos de teste. O
 2. Conferir /perfil, editar dados e sair/entrar novamente.
 3. Abrir um espaço aprovado, selecionar serviço, profissional, data e horário. Conferir valor, duração, fuso e regra de cancelamento antes de confirmar.
 4. Conferir /agendamentos, filtrar datas, remarcar e cancelar. Repetir cancelamento não deve duplicar operação. Horários ocupados devem deixar de aparecer para outros clientes.
-5. Usar /recuperar-acesso e abrir a mensagem capturada em http://127.0.0.1:54324. A URL retorna para /redefinir-senha. Nenhuma mensagem sai para serviços externos neste ambiente.
+5. Usar /recuperar-acesso e abrir a mensagem capturada em http://127.0.0.1:55435. A URL retorna para /redefinir-senha. Nenhuma mensagem sai para serviços externos neste ambiente.
 
 ## Proprietário do espaço
 
@@ -35,10 +35,19 @@ Abrir .tools/acessos.local.txt no editor para obter os três acessos de teste. O
 
 Testar em 360/390 px e desktop. Conferir Tab, Shift+Tab, foco visível, labels, mensagens e navegação do menu móvel; Escape fecha o menu. Observar estados de carregamento, vazio, erro e sucesso. Respeitar prefers-reduced-motion.
 
-Nesta sessão houve leitura da estrutura acessível do cadastro no Chrome. O host de automação DOM estava indisponível e a captura de imagem da janela falhou duas vezes; portanto a aparência completa dos painéis e a navegação visual em dispositivos ainda precisam de validação manual. Isso não substitui os testes de API/banco executados.
+`npm run test:e2e` cobre login real, perfil privado, recarga, saída no celular e regras
+locais de rotas/cabeçalhos do build. As suítes de API cobrem isolamento, MFA, uploads,
+concorrência e gestão. Continue a conferência manual de aparência, teclado, formulários
+administrativos, reserva/remarcação no navegador e fluxos de e-mail no domínio hospedado.
 
 ## Limites explícitos
 
-Sem pagamentos, uploads de imagens, chat, WhatsApp/SMS, avaliações ou implantação hospedada. Imagens atuais são ilustrativas locais. Seletores administrativos carregam até 100 categorias, espaços/serviços/profissionais; tabelas principais têm paginação de 20. Antes de escalar esses seletores, adicionar busca paginada. O administrador pode abrir diretamente o espaço escolhido pela lista paginada, mesmo fora dos primeiros 100.
+PIX e assinaturas usam confirmação manual; não há gateway, webhook ou conciliação
+bancária automática. Upload de fotos e abertura de conversa externa pelo WhatsApp
+estão implementados; não há chat próprio, SMS, avaliações ou implantação hospedada.
+Dados de exemplo são exclusivos do seed de desenvolvimento e não devem ser levados
+para produção. Seletores administrativos carregam até 100 categorias, espaços,
+serviços ou profissionais; tabelas principais têm paginação. Antes de aumentar esse
+volume, adicione busca paginada aos seletores.
 
 A aprovação de conta por e-mail está desabilitada apenas no Auth local; todas as mensagens de teste vão ao Mailpit. Produção exigirá configuração própria de SMTP, URLs, confirmação de e-mail e demais controles no planejamento de hospedagem. Credenciais de teste não devem ser migradas.
