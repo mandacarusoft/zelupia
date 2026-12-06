@@ -228,6 +228,13 @@ select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000001'
 select lives_ok($$select public.set_my_avatar('a0000000-0000-4000-8000-000000000001/avatar-11111111-1111-4111-8111-111111111111.webp')$$,'Pessoa define a própria foto');
 select throws_ok($$select public.set_my_avatar('a0000000-0000-4000-8000-000000000002/avatar-11111111-1111-4111-8111-111111111111.webp')$$,'22023',null,'Não usa arquivo de outra pessoa');
 reset role;
+-- Foto em JPEG (iPhone não grava WebP).
+insert into storage.objects(bucket_id,name) values ('avatars','a0000000-0000-4000-8000-000000000001/avatar-22222222-2222-4222-8222-222222222222.jpg');
+set local role authenticated;
+select lives_ok($$select public.set_my_avatar('a0000000-0000-4000-8000-000000000001/avatar-22222222-2222-4222-8222-222222222222.jpg')$$,'Foto de perfil em JPEG é aceita');
+select throws_ok($$select public.set_my_avatar('a0000000-0000-4000-8000-000000000001/avatar-22222222-2222-4222-8222-222222222222.png')$$,'22023',null,'Outros formatos continuam recusados');
+reset role;
+select is((select allowed_mime_types from storage.buckets where id='avatars'),array['image/webp','image/jpeg'],'Armazenamento de fotos de perfil aceita WebP e JPEG');
 
 -- Perfis: Dono e Funcionário.
 insert into public.professionals(id,establishment_id,display_name) values ('e2000000-0000-4000-8000-000000000009','e1000000-0000-4000-8000-000000000001','Colega RLS');

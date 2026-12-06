@@ -9,6 +9,24 @@ import {
 } from './image-crop';
 
 export { IMAGE_SPECS, type SpaceImageKind };
+
+/**
+ * Grava o desenho em WebP (leve). Os navegadores do iPhone/iPad não gravam WebP: em vez de dar erro,
+ * entregam PNG (pesado e recusado pelo armazenamento). Nesse caso, gravamos em JPEG, que também é leve.
+ */
+async function encodeImage(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
+  const toBlob = (type: string) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
+  const webp = await toBlob('image/webp');
+  if (webp && webp.type === 'image/webp') return webp;
+  const jpeg = await toBlob('image/jpeg');
+  if (!jpeg) throw new Error('Seu navegador não conseguiu converter a imagem.');
+  return jpeg;
+}
+
+/** Extensão do arquivo conforme o formato que o navegador gravou. */
+function extensionOf(blob: Blob) {
+  return blob.type === 'image/jpeg' ? 'jpg' : 'webp';
+}
 export const SPACE_IMAGES_BUCKET = 'space-images';
 
 /** URL pública da imagem enviada, ou null quando o espaço ainda não tem foto. */
@@ -17,7 +35,7 @@ export function spaceImageUrl(path: string | null | undefined): string | null {
   return requireSupabase().storage.from(SPACE_IMAGES_BUCKET).getPublicUrl(path).data.publicUrl;
 }
 
-/** Recorta, reduz e converte a foto para WebP no tamanho certo para capa ou logo. */
+/** Recorta, reduz e converte a foto (WebP, ou JPEG no iPhone) no tamanho certo para capa ou logo. */
 export async function prepareSpaceImage(file: File, kind: SpaceImageKind): Promise<Blob> {
   const problem = validateImageFile(file);
   if (problem) throw new Error(problem);
@@ -38,9 +56,7 @@ export async function prepareSpaceImage(file: File, kind: SpaceImageKind): Promi
     if (!context) throw new Error('Seu navegador não conseguiu processar a imagem.');
     context.imageSmoothingQuality = 'high';
     context.drawImage(bitmap, crop.x, crop.y, crop.width, crop.height, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.85));
-    if (!blob) throw new Error('Seu navegador não conseguiu converter a imagem.');
-    return blob;
+    return await encodeImage(canvas, 0.85);
   } finally {
     bitmap.close();
   }
@@ -50,10 +66,10 @@ export async function prepareSpaceImage(file: File, kind: SpaceImageKind): Promi
 export async function uploadSpaceImage(spaceId: string, kind: SpaceImageKind, file: File): Promise<string> {
   const client = requireSupabase();
   const blob = await prepareSpaceImage(file, kind);
-  const path = `${spaceId}/${kind}-${crypto.randomUUID()}.webp`;
+  const path = `${spaceId}/${kind}-${crypto.randomUUID()}.${extensionOf(blob)}`;
   const upload = await client.storage
     .from(SPACE_IMAGES_BUCKET)
-    .upload(path, blob, { contentType: 'image/webp', cacheControl: '31536000', upsert: false });
+    .upload(path, blob, { contentType: blob.type, cacheControl: '31536000', upsert: false });
   if (upload.error) throw upload.error;
   const saved = await client.rpc('set_space_image', { p_space: spaceId, p_kind: kind, p_path: path });
   if (saved.error) {
@@ -79,7 +95,7 @@ export async function removeSpaceImage(spaceId: string, kind: SpaceImageKind): P
 /** URL pública de qualquer arquivo do bucket de imagens (ex.: foto do profissional). */
 export const publicImageUrl = spaceImageUrl;
 
-/** Recorta na posição escolhida, reduz e converte para WebP. */
+/** Recorta na posição escolhida, reduz e converte (WebP, ou JPEG no iPhone). */
 export async function renderCrop(
   file: File,
   crop: CropRect,
@@ -101,9 +117,7 @@ export async function renderCrop(
     if (!context) throw new Error('Seu navegador não conseguiu processar a imagem.');
     context.imageSmoothingQuality = 'high';
     context.drawImage(bitmap, crop.x, crop.y, crop.width, crop.height, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', output.quality));
-    if (!blob) throw new Error('Seu navegador não conseguiu converter a imagem.');
-    return blob;
+    return await encodeImage(canvas, output.quality);
   } finally {
     bitmap.close();
   }
@@ -113,10 +127,10 @@ export async function renderCrop(
 export async function uploadProfessionalPhoto(spaceId: string, professionalId: string, file: File, crop: CropRect) {
   const client = requireSupabase();
   const blob = await renderCrop(file, crop, PROFESSIONAL_PHOTO);
-  const path = `${spaceId}/professional-${crypto.randomUUID()}.webp`;
+  const path = `${spaceId}/professional-${crypto.randomUUID()}.${extensionOf(blob)}`;
   const upload = await client.storage
     .from(SPACE_IMAGES_BUCKET)
-    .upload(path, blob, { contentType: 'image/webp', cacheControl: '31536000', upsert: false });
+    .upload(path, blob, { contentType: blob.type, cacheControl: '31536000', upsert: false });
   if (upload.error) throw upload.error;
   const saved = await client.rpc('set_professional_photo', { p_professional: professionalId, p_path: path });
   if (saved.error) {
@@ -138,7 +152,7 @@ export async function removeProfessionalPhoto(professionalId: string) {
 }
 
 export const AVATARS_BUCKET = 'avatars';
-/** Foto de perfil da conta: 256×256 em WebP (≈10 KB). */
+/** Foto de perfil da conta: 256×256 em WebP (≈10 KB), ou JPEG no iPhone. */
 const AVATAR = { width: 256, height: 256, quality: 0.8 };
 
 export function avatarUrl(path: string | null | undefined): string | null {
@@ -150,10 +164,10 @@ export function avatarUrl(path: string | null | undefined): string | null {
 export async function uploadAvatar(userId: string, file: File, crop: CropRect) {
   const client = requireSupabase();
   const blob = await renderCrop(file, crop, AVATAR);
-  const path = `${userId}/avatar-${crypto.randomUUID()}.webp`;
+  const path = `${userId}/avatar-${crypto.randomUUID()}.${extensionOf(blob)}`;
   const upload = await client.storage
     .from(AVATARS_BUCKET)
-    .upload(path, blob, { contentType: 'image/webp', cacheControl: '31536000', upsert: false });
+    .upload(path, blob, { contentType: blob.type, cacheControl: '31536000', upsert: false });
   if (upload.error) throw upload.error;
   const saved = await client.rpc('set_my_avatar', { p_path: path });
   if (saved.error) {
