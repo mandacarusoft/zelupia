@@ -7,10 +7,7 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
-  Eye,
   MapPin,
-  Paintbrush,
-  Scissors,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -19,8 +16,9 @@ import {
 import { money } from './catalog';
 import { useCatalog } from './useCatalog';
 import { SparkMark } from '../../components/SparkMark';
+import { iconTint } from '../../lib/category-style';
+import { CategoryIcon } from '../../components/CategoryIcon';
 
-const categoryIcons = { barbearia: Scissors, cabelo: Sparkles, unhas: Paintbrush, sobrancelhas: Eye };
 export function CatalogPage({
   city,
   stateCode = 'CE',
@@ -116,7 +114,6 @@ export function CatalogPage({
       </section>
       <section className="category-grid" aria-label="Categorias de serviços">
         {categories.map((item) => {
-          const Icon = categoryIcons[item.id as keyof typeof categoryIcons] ?? Sparkles;
           return (
             <button
               key={item.id}
@@ -127,8 +124,8 @@ export function CatalogPage({
                 setPage(0);
               }}
             >
-              <span className={`category-icon category-${item.id}`}>
-                <Icon strokeWidth={1.5} size={32} />
+              <span className="category-icon" style={{ background: item.color, color: iconTint(item.color) }}>
+                <CategoryIcon name={item.icon} strokeWidth={1.5} size={32} />
                 {category === item.id && (
                   <span className="category-check">
                     <Check size={12} />
@@ -198,7 +195,6 @@ export function CatalogPage({
             <button className={!category && sort === 'name' ? 'chip chosen' : 'chip'} onClick={clear}>
               Todos os espaços
             </button>
-            
           </div>
           <label className="sort-control">
             <ArrowDownWideNarrow size={16} />
@@ -217,10 +213,7 @@ export function CatalogPage({
           </label>
         </div>
         <p className="result-count" role="status" aria-live="polite">
-          {loading
-            ? 'Buscando espaços…'
-            : `${total} ${total === 1 ? 'espaço encontrado' : 'espaços encontrados'}`}
-          
+          {loading ? 'Buscando espaços…' : `${total} ${total === 1 ? 'espaço encontrado' : 'espaços encontrados'}`}
         </p>
         {error ? (
           <div className="empty-state" role="alert">

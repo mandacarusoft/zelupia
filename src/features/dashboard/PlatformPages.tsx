@@ -1,6 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { Activity, Building2, Download, Pencil, Plus, Search, X } from 'lucide-react';
+import { Activity, Building2, Download, Pencil, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react';
+import { useReauth } from '../auth/reauth-context';
+import { CategoryIcon } from '../../components/CategoryIcon';
+import { SPACE_IMAGES_BUCKET } from '../../lib/images';
 import type { Database } from '../../types/database';
 import { requireSupabase } from '../../lib/supabase';
 import { useRemote } from '../../lib/useRemote';
@@ -9,6 +12,7 @@ import { friendlyError } from '../../lib/errors';
 import { displayDate } from '../../lib/dates';
 import { RemoteState } from '../../components/RemoteState';
 import { useDebounce } from '../../lib/useDebounce';
+import { CATEGORY_ICONS, DEFAULT_CATEGORY_COLOR, PASTEL_COLORS, iconTint } from '../../lib/category-style';
 
 export function Pager({ page, total, onChange }: { page: number; total: number; onChange: (page: number) => void }) {
   return (
@@ -48,21 +52,82 @@ export function AdminSpaces() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [action, setAction] = useState<{ id: string; name: string; status: string } | null>(null);
-  const spaces = useRemote(`admin-spaces:${auth.session?.user.id}:${query}:${status}:${page}`, async (signal) => {
-    let request = requireSupabase()
-      .from('establishments')
-      .select('id,slug,name,category_id,city,neighborhood,review_status,published,is_demo,created_at', {
-        count: 'exact',
-      })
-      .order('created_at', { ascending: false })
-      .order('id')
-      .range(page * 20, page * 20 + 19);
-    if (query) request = request.ilike('name', `%${query}%`);
-    if (status) request = request.eq('review_status', status);
-    const result = await request.abortSignal(signal);
-    if (result.error) throw result.error;
-    return { rows: result.data, total: result.count ?? 0 };
-  });
+  const reauth = useReauth();
+  // Lixeira: "Excluir" move o espaço para cá; daqui ele volta ("Restaurar") ou é apagado de vez.
+  const [view, setView] = useState<'active' | 'trash'>('active');
+  const [danger, setDanger] = useState<{ kind: 'trash' | 'purge' | 'empty'; id?: string; name?: string } | null>(null);
+  const [typed, setTyped] = useState('');
+  const spaces = useRemote(
+    `admin-spaces:${auth.session?.user.id}:${query}:${status}:${page}:${view}`,
+    async (signal) => {
+      let request = requireSupabase()
+        .from('establishments')
+        .select('id,slug,name,category_id,city,neighborhood,review_status,published,is_demo,created_at,deleted_at', {
+          count: 'exact',
+        })
+        .order('created_at', { ascending: false })
+        .order('id')
+        .range(page * 20, page * 20 + 19);
+      if (query) request = request.ilike('name', `%${query}%`);
+      if (status) request = request.eq('review_status', status);
+      request = view === 'trash' ? request.not('deleted_at', 'is', null) : request.is('deleted_at', null);
+      const result = await request.abortSignal(signal);
+      if (result.error) throw result.error;
+      return { rows: result.data, total: result.count ?? 0 };
+    },
+  );
+  /** Apaga do armazenamento as fotos dos espaços apagados de vez (sem travar se falhar). */
+  async function removeFiles(paths: string[] | null) {
+    if (paths?.length) await requireSupabase().storage.from(SPACE_IMAGES_BUCKET).remove(paths);
+  }
+  async function confirmDanger() {
+    if (!danger || busy) return;
+    setBusy(danger.id ?? 'empty');
+    setError('');
+    setMessage('');
+    try {
+      if (danger.kind === 'trash') {
+        const result = await reauth.run(() => requireSupabase().rpc('admin_trash_space', { p_space: danger.id! }));
+        if (result.error) throw result.error;
+        setMessage(`${danger.name} foi para a lixeira. Os agendamentos futuros foram cancelados.`);
+      } else if (danger.kind === 'purge') {
+        const result = await reauth.run(() => requireSupabase().rpc('admin_purge_space', { p_space: danger.id! }));
+        if (result.error) throw result.error;
+        await removeFiles(result.data);
+        setMessage(`${danger.name} foi apagado de vez.`);
+      } else {
+        const result = await reauth.run(() => requireSupabase().rpc('admin_empty_trash'));
+        if (result.error) throw result.error;
+        await removeFiles(result.data);
+        setMessage('Lixeira esvaziada.');
+      }
+      setDanger(null);
+      setTyped('');
+      spaces.reload();
+    } catch (cause) {
+      setError(friendlyError(cause));
+    } finally {
+      setBusy('');
+    }
+  }
+  async function restore(id: string, name: string) {
+    if (busy) return;
+    setBusy(id);
+    setError('');
+    setMessage('');
+    try {
+      const result = await requireSupabase().rpc('admin_restore_space', { p_space: id });
+      if (result.error) throw result.error;
+      setMessage(`${name} foi restaurado e voltou para a lista de espaços.`);
+      spaces.reload();
+    } catch (cause) {
+      setError(friendlyError(cause));
+    } finally {
+      setBusy('');
+    }
+  }
+  // Para excluir/apagar um espaço é preciso digitar o nome dele; para esvaziar, a palavra ESVAZIAR.
+  const confirmText = danger?.kind === 'empty' ? 'ESVAZIAR' : (danger?.name ?? '');
   async function review() {
     if (!action || busy) return;
     setBusy(action.id);
@@ -118,7 +183,87 @@ export function AdminSpaces() {
           <option value="approved">Aprovados</option>
           <option value="suspended">Suspensos</option>
         </select>
+        <div className="view-switch" role="group" aria-label="Espaços ou lixeira">
+          <button
+            type="button"
+            className={view === 'active' ? 'active' : ''}
+            aria-pressed={view === 'active'}
+            onClick={() => {
+              setView('active');
+              setPage(0);
+              setDanger(null);
+            }}
+          >
+            <Building2 size={15} /> Espaços
+          </button>
+          <button
+            type="button"
+            className={view === 'trash' ? 'active' : ''}
+            aria-pressed={view === 'trash'}
+            onClick={() => {
+              setView('trash');
+              setPage(0);
+              setDanger(null);
+            }}
+          >
+            <Trash2 size={15} /> Lixeira
+          </button>
+        </div>
+        {view === 'trash' && Boolean(spaces.data?.total) && (
+          <button
+            type="button"
+            className="danger-button"
+            onClick={() => {
+              setDanger({ kind: 'empty' });
+              setTyped('');
+            }}
+          >
+            <Trash2 size={15} /> Esvaziar lixeira
+          </button>
+        )}
       </div>
+      {danger && (
+        <div className="inline-confirm danger-confirm">
+          <span>
+            {danger.kind === 'trash' ? (
+              <>
+                Mover <strong>{danger.name}</strong> para a lixeira? O espaço some do catálogo, a equipe perde o acesso
+                e os agendamentos futuros são cancelados (os clientes recebem o aviso). Dá para restaurar depois.
+              </>
+            ) : danger.kind === 'purge' ? (
+              <>
+                Apagar <strong>{danger.name}</strong> de vez? Serviços, profissionais, horários, fotos, equipe e
+                agendamentos serão apagados. <strong>Não dá para desfazer.</strong>
+              </>
+            ) : (
+              <>
+                Esvaziar a lixeira? Todos os espaços dela serão apagados de vez, com tudo o que é deles.{' '}
+                <strong>Não dá para desfazer.</strong>
+              </>
+            )}
+          </span>
+          <label>
+            Para confirmar, digite <strong>{confirmText}</strong>
+            <input value={typed} onChange={(event) => setTyped(event.target.value)} autoComplete="off" />
+          </label>
+          <button
+            className="danger-button"
+            disabled={Boolean(busy) || typed.trim() !== confirmText.trim()}
+            onClick={() => void confirmDanger()}
+          >
+            {busy ? 'Aguarde…' : danger.kind === 'trash' ? 'Mover para a lixeira' : 'Apagar de vez'}
+          </button>
+          <button
+            className="text-button"
+            onClick={() => {
+              setDanger(null);
+              setTyped('');
+            }}
+          >
+            Voltar
+          </button>
+        </div>
+      )}
       {error && (
         <div className="notice error" role="alert">
           {error}
@@ -194,29 +339,62 @@ export function AdminSpaces() {
                     <td>{displayDate(space.created_at).split(',')[0]}</td>
                     <td>
                       <div className="row-actions">
-                        <Link className="text-button" to={`/painel?espaco=${space.id}`}>
-                          Gerenciar
-                        </Link>
-                        {space.review_status !== 'approved' && (
-                          <button
-                            className="text-button"
-                            onClick={() => setAction({ id: space.id, name: space.name, status: 'approved' })}
-                          >
-                            Aprovar
-                          </button>
-                        )}
-                        {space.review_status === 'approved' && (
-                          <button
-                            className="text-button danger-text"
-                            onClick={() => setAction({ id: space.id, name: space.name, status: 'suspended' })}
-                          >
-                            Suspender
-                          </button>
-                        )}
-                        {space.published && (
-                          <Link className="text-button" to={`/espacos/${space.slug}`}>
-                            Ver página
-                          </Link>
+                        {view === 'trash' ? (
+                          <>
+                            <small>Na lixeira desde {displayDate(space.deleted_at!).split(',')[0]}</small>
+                            <button
+                              className="text-button"
+                              disabled={Boolean(busy)}
+                              onClick={() => void restore(space.id, space.name)}
+                            >
+                              <RotateCcw size={14} /> Restaurar
+                            </button>
+                            <button
+                              className="text-button danger-text"
+                              onClick={() => {
+                                setDanger({ kind: 'purge', id: space.id, name: space.name });
+                                setTyped('');
+                              }}
+                            >
+                              <Trash2 size={14} /> Apagar de vez
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <Link className="text-button" to={`/painel?espaco=${space.id}`}>
+                              Gerenciar
+                            </Link>
+                            {space.review_status !== 'approved' && (
+                              <button
+                                className="text-button"
+                                onClick={() => setAction({ id: space.id, name: space.name, status: 'approved' })}
+                              >
+                                Aprovar
+                              </button>
+                            )}
+                            {space.review_status === 'approved' && (
+                              <button
+                                className="text-button danger-text"
+                                onClick={() => setAction({ id: space.id, name: space.name, status: 'suspended' })}
+                              >
+                                Suspender
+                              </button>
+                            )}
+                            {space.published && (
+                              <Link className="text-button" to={`/espacos/${space.slug}`}>
+                                Ver página
+                              </Link>
+                            )}
+                            <button
+                              className="text-button danger-text"
+                              onClick={() => {
+                                setDanger({ kind: 'trash', id: space.id, name: space.name });
+                                setTyped('');
+                              }}
+                            >
+                              <Trash2 size={14} /> Excluir
+                            </button>
+                          </>
                         )}
                       </div>
                     </td>
@@ -226,7 +404,9 @@ export function AdminSpaces() {
             </table>
           </div>
           {!spaces.data.rows.length && (
-            <div className="dashboard-empty">Nenhum espaço encontrado com esses filtros.</div>
+            <div className="dashboard-empty">
+              {view === 'trash' ? 'A lixeira está vazia.' : 'Nenhum espaço encontrado com esses filtros.'}
+            </div>
           )}
           <Pager page={page} total={spaces.data.total} onChange={setPage} />
         </>
@@ -396,7 +576,7 @@ export function CategoriesPage() {
   const categories = useRemote(`admin-categories:${auth.session?.user.id}`, async (signal) => {
     const result = await requireSupabase()
       .from('categories')
-      .select('id,name,description,display_order,active')
+      .select('id,name,description,display_order,active,icon,color')
       .order('display_order')
       .limit(100)
       .abortSignal(signal);
@@ -416,6 +596,8 @@ export function CategoriesPage() {
         p_description: String(form.get('description')),
         p_order: Number(form.get('order')),
         p_active: form.get('active') === 'on',
+        p_icon: icon,
+        p_color: color,
       });
       if (result.error) throw result.error;
       setEditing(null);
@@ -428,6 +610,15 @@ export function CategoriesPage() {
     }
   }
   const item = editing && editing !== 'new' ? editing : null;
+  // Ícone e cor escolhidos no formulário (prévia ao vivo).
+  const [icon, setIcon] = useState('sparkles');
+  const [color, setColor] = useState(DEFAULT_CATEGORY_COLOR);
+  function openEditor(next: Category | 'new') {
+    setEditing(next);
+    setError('');
+    setIcon(next === 'new' ? 'sparkles' : next.icon);
+    setColor(next === 'new' ? DEFAULT_CATEGORY_COLOR : next.color);
+  }
   return (
     <section className="surface table-surface">
       <div className="panel-heading">
@@ -435,13 +626,7 @@ export function CategoriesPage() {
           <h2>Um catálogo que pode crescer</h2>
           <p>Adicione novas categorias sem alterar o código da aplicação.</p>
         </div>
-        <button
-          className="primary-button"
-          onClick={() => {
-            setEditing('new');
-            setError('');
-          }}
-        >
+        <button className="primary-button" onClick={() => openEditor('new')}>
           <Plus size={16} /> Nova categoria
         </button>
       </div>
@@ -502,6 +687,56 @@ export function CategoriesPage() {
           <label className="check-label">
             <input name="active" type="checkbox" defaultChecked={item?.active ?? true} /> Categoria ativa
           </label>
+          <fieldset className="category-style-picker">
+            <legend>Ícone</legend>
+            <div className="icon-grid">
+              {Object.entries(CATEGORY_ICONS).map(([name, option]) => (
+                <button
+                  key={name}
+                  type="button"
+                  className={`icon-choice${icon === name ? ' selected' : ''}`}
+                  aria-pressed={icon === name}
+                  aria-label={option.label}
+                  title={option.label}
+                  onClick={() => setIcon(name)}
+                >
+                  <option.icon size={22} strokeWidth={1.6} />
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset className="category-style-picker">
+            <legend>Cor do círculo do ícone</legend>
+            <div className="color-grid">
+              {PASTEL_COLORS.map((option) => (
+                <button
+                  key={option.color}
+                  type="button"
+                  className={`color-choice${color.toUpperCase() === option.color ? ' selected' : ''}`}
+                  style={{ background: option.color }}
+                  aria-pressed={color.toUpperCase() === option.color}
+                  aria-label={option.label}
+                  title={option.label}
+                  onClick={() => setColor(option.color)}
+                />
+              ))}
+              <label className="color-custom" title="Escolher outra cor">
+                <input
+                  type="color"
+                  value={color}
+                  aria-label="Escolher outra cor"
+                  onChange={(event) => setColor(event.target.value.toUpperCase())}
+                />
+                Outra cor
+              </label>
+            </div>
+          </fieldset>
+          <div className="category-preview">
+            <span className="category-icon" style={{ background: color, color: iconTint(color) }}>
+              <CategoryIcon name={icon} strokeWidth={1.5} size={32} />
+            </span>
+            <span>Prévia de como aparece no site</span>
+          </div>
           {error && (
             <div className="notice error" role="alert">
               {error}
@@ -528,8 +763,15 @@ export function CategoriesPage() {
             {categories.data?.map((category) => (
               <tr key={category.id}>
                 <td>
-                  <strong>{category.name}</strong>
-                  <small>{category.id}</small>
+                  <div className="table-identity">
+                    <span style={{ background: category.color, color: iconTint(category.color) }}>
+                      <CategoryIcon name={category.icon} size={18} />
+                    </span>
+                    <div>
+                      <strong>{category.name}</strong>
+                      <small>{category.id}</small>
+                    </div>
+                  </div>
                 </td>
                 <td>{category.description}</td>
                 <td>{category.display_order}</td>
@@ -539,13 +781,7 @@ export function CategoriesPage() {
                   </span>
                 </td>
                 <td>
-                  <button
-                    className="text-button"
-                    onClick={() => {
-                      setEditing(category);
-                      setError('');
-                    }}
-                  >
+                  <button className="text-button" onClick={() => openEditor(category)}>
                     <Pencil size={14} /> Editar
                   </button>
                 </td>

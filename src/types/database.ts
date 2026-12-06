@@ -39,14 +39,14 @@ isOneToOne: false
                   ]
                 },"categories": {
                   Row: {
-                    "active": boolean,"description": string,"display_order": number,"id": string,"name": string
+                    "active": boolean,"color": string,"description": string,"display_order": number,"icon": string,"id": string,"name": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "active"?: boolean,"description"?: string,"display_order"?: number,"id": string,"name": string
+                    "active"?: boolean,"color"?: string,"description"?: string,"display_order"?: number,"icon"?: string,"id": string,"name": string
                   }
                   Update: {
-                    "active"?: boolean,"description"?: string,"display_order"?: number,"id"?: string,"name"?: string
+                    "active"?: boolean,"color"?: string,"description"?: string,"display_order"?: number,"icon"?: string,"id"?: string,"name"?: string
                   }
                   Relationships: [
                     
@@ -73,7 +73,7 @@ isOneToOne: false
                   ]
                 },"establishments": {
                   Row: {
-                    "cancellation_notice_minutes": number,"category_id": string,"city": string,"cover_path": string | null,"created_at": string,"description": string,"ibge_code": string | null,"id": string,"image_path": string,"is_demo": boolean,"logo_path": string | null,"name": string,"neighborhood": string,"payment_methods": (string)[],"postal_code": string | null,"published": boolean,"review_status": string,"slug": string,"state_code": string,"street": string | null,"street_number": string | null,"timezone": string
+                    "cancellation_notice_minutes": number,"category_id": string,"city": string,"cover_path": string | null,"created_at": string,"deleted_at": string | null,"deleted_by": string | null,"description": string,"ibge_code": string | null,"id": string,"image_path": string,"is_demo": boolean,"logo_path": string | null,"name": string,"neighborhood": string,"payment_methods": (string)[],"postal_code": string | null,"published": boolean,"review_status": string,"slug": string,"state_code": string,"street": string | null,"street_number": string | null,"timezone": string
                   }
                   ComputedFields: never
                   Insert: {
@@ -206,6 +206,9 @@ isOneToOne: false
             "accept_legal_terms":
 { Args: { "p_version": string }; Returns: undefined
                            },
+"admin_empty_trash":
+{ Args: Record<PropertyKey, never>; Returns: string[]
+                           },
 "admin_billing_list":
 { Args: { "p_limit"?: number,"p_offset"?: number,"p_query"?: string,"p_status"?: string }; Returns: {
               "admin_note": string,"blocked": boolean,"city": string,"created_at": string,"days_left": number,"ends_at": string,"id": string,"last_payment_at": string,"name": string,"owner_email": string,"owner_name": string,"paid_until": string,"plan_status": string,"review_status": string,"status": string,"total_count": number,"trial_ends_at": string
@@ -224,8 +227,17 @@ isOneToOne: false
 "admin_platform_settings":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
+"admin_purge_space":
+{ Args: { "p_space": string }; Returns: string[]
+                           },
+"admin_restore_space":
+{ Args: { "p_space": string }; Returns: undefined
+                           },
 "admin_save_platform_settings":
 { Args: { "p_grace_days": number,"p_instructions": string,"p_period_days": number,"p_pix_city": string,"p_pix_holder": string,"p_pix_key": string,"p_pix_key_type": string,"p_plan_name": string,"p_price_cents": number,"p_support": string,"p_trial_days": number }; Returns: undefined
+                           },
+"admin_trash_space":
+{ Args: { "p_space": string }; Returns: undefined
                            },
 "admin_set_billing":
 { Args: { "p_action": string,"p_days"?: number,"p_note"?: string,"p_space": string,"p_until"?: string }; Returns: undefined
@@ -308,7 +320,7 @@ isOneToOne: false
 { Args: { "p_id": string,"p_status": string }; Returns: undefined
                            },
 "save_category":
-{ Args: { "p_active": boolean,"p_description": string,"p_id": string,"p_name": string,"p_order": number }; Returns: undefined
+{ Args: { "p_active": boolean,"p_color"?: string,"p_icon"?: string,"p_description": string,"p_id": string,"p_name": string,"p_order": number }; Returns: undefined
                            },
 "save_day_hours":
 { Args: { "p_break_end": number,"p_break_start": number,"p_end": number,"p_professional": string,"p_start": number,"p_weekday": number }; Returns: undefined

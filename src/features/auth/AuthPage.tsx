@@ -67,9 +67,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' | 'forgot' | 'rese
           redirectTo: `${window.location.origin}/redefinir-senha`,
         });
         if (result.error) throw result.error;
-        setSuccess(
-          'Se houver uma conta com esse e-mail, você receberá as instruções de recuperação.',
-        );
+        setSuccess('Se houver uma conta com esse e-mail, você receberá as instruções de recuperação.');
       } else {
         if (password !== form.get('confirm')) throw new Error('As senhas precisam ser iguais.');
         const result = await client.auth.updateUser({ password });

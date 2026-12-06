@@ -9,7 +9,7 @@ import { spaceImageUrl } from '../../lib/images';
 import { SpaceAvatar } from '../../components/SpaceAvatar';
 import { BookingPanel } from '../booking/BookingPanel';
 
-type Space = Database['public']['Tables']['establishments']['Row'];
+type Space = Omit<Database['public']['Tables']['establishments']['Row'], 'deleted_at' | 'deleted_by'>;
 type Service = Pick<
   Database['public']['Tables']['services']['Row'],
   'id' | 'name' | 'price_cents' | 'duration_minutes' | 'buffer_minutes'

@@ -34,7 +34,7 @@ export function useCatalog(city: string, query: string, category: string, sort: 
             .abortSignal(controller.signal),
           client
             .from('categories')
-            .select('id,name,description,display_order,active')
+            .select('id,name,description,display_order,active,icon,color')
             .eq('active', true)
             .order('display_order')
             .limit(50)
