@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, MapPin, Sparkles } from 'lucide-react';
+import { ArrowLeft, MapPin } from 'lucide-react';
 import { requireSupabase } from '../../lib/supabase';
 import type { Database } from '../../types/database';
 import { money } from './catalog';
@@ -10,12 +10,15 @@ import { SpaceAvatar } from '../../components/SpaceAvatar';
 import { BookingPanel } from '../booking/BookingPanel';
 import { ShareButton } from '../../components/ShareButton';
 import { spaceUrl } from '../../lib/space-url';
+import { CategoryIcon } from '../../components/CategoryIcon';
+import { iconTint } from '../../lib/category-style';
 
 type Space = Omit<Database['public']['Tables']['establishments']['Row'], 'deleted_at' | 'deleted_by'>;
 type Service = Pick<
   Database['public']['Tables']['services']['Row'],
-  'id' | 'name' | 'price_cents' | 'duration_minutes' | 'buffer_minutes'
+  'id' | 'name' | 'price_cents' | 'duration_minutes' | 'buffer_minutes' | 'category_id'
 >;
+type CategoryStyle = { id: string; icon: string; color: string };
 type Professional = Pick<
   Database['public']['Tables']['professionals']['Row'],
   'id' | 'display_name' | 'bio' | 'photo_path'
@@ -24,6 +27,8 @@ type Details = {
   space: Space | null;
   services: Service[];
   professionals: Professional[];
+  /** Ícone e cor de cada categoria (os serviços mostram o ícone da sua categoria). */
+  categories?: CategoryStyle[];
   loading: boolean;
   error: boolean;
 };
@@ -51,6 +56,7 @@ export function DetailPage() {
           )
           .eq('slug', id ?? '')
           .eq('published', true)
+          .is('deleted_at', null)
           .abortSignal(controller.signal)
           .maybeSingle();
         if (space.error) throw space.error;
@@ -65,10 +71,10 @@ export function DetailPage() {
             setDetails({ space: null, services: [], professionals: [], loading: false, error: false });
           return;
         }
-        const [services, professionals] = await Promise.all([
+        const [services, professionals, categories] = await Promise.all([
           client
             .from('services')
-            .select('id,name,price_cents,duration_minutes,buffer_minutes')
+            .select('id,name,price_cents,duration_minutes,buffer_minutes,category_id')
             .eq('establishment_id', space.data.id)
             .eq('active', true)
             .order('name')
@@ -82,6 +88,7 @@ export function DetailPage() {
             .order('display_name')
             .limit(100)
             .abortSignal(controller.signal),
+          client.from('categories').select('id,icon,color').limit(100).abortSignal(controller.signal),
         ]);
         if (services.error || professionals.error) throw services.error ?? professionals.error;
         if (!controller.signal.aborted)
@@ -89,6 +96,7 @@ export function DetailPage() {
             space: space.data,
             services: services.data ?? [],
             professionals: professionals.data ?? [],
+            categories: categories.data ?? [],
             loading: false,
             error: false,
           });
@@ -156,15 +164,23 @@ export function DetailPage() {
               <p>{details.space.description}</p>
               <h2>Um cuidado para cada momento</h2>
               <ul className="service-list">
-                {details.services.map((service) => (
-                  <li key={service.id}>
-                    <span>
-                      <Sparkles size={17} />
-                      {service.name} · {service.duration_minutes} min
-                    </span>
-                    <strong>{money(service.price_cents)}</strong>
-                  </li>
-                ))}
+                {details.services.map((service) => {
+                  const style = details.categories?.find((item) => item.id === service.category_id);
+                  return (
+                    <li key={service.id}>
+                      <span>
+                        <span
+                          className="service-category-icon"
+                          style={style ? { background: style.color, color: iconTint(style.color) } : undefined}
+                        >
+                          <CategoryIcon name={style?.icon} size={16} />
+                        </span>
+                        {service.name} · {service.duration_minutes} min
+                      </span>
+                      <strong>{money(service.price_cents)}</strong>
+                    </li>
+                  );
+                })}
               </ul>
               {!details.services.length && <p>Este espaço ainda não cadastrou serviços.</p>}
               <h2>Profissionais</h2>

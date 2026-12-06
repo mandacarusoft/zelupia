@@ -1839,3 +1839,18 @@ button:disabled {
     margin-left: 0;
   }
 }
+
+/* Ícone da categoria em cada serviço da página do espaço */
+.service-category-icon {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 9px;
+  background: #f0e9fc;
+  color: #7442bf;
+}
+.service-list .service-category-icon svg {
+  color: inherit;
+}

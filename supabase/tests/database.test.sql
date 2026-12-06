@@ -388,6 +388,7 @@ select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000005'
 select set_config('request.jwt.claims', json_build_object('aal','aal2','amr', json_build_array(json_build_object('method','totp','timestamp', extract(epoch from now())::bigint)))::text, true);
 select lives_ok($$select public.admin_trash_space('e1000000-0000-4000-8000-000000000003')$$,'Administração move o espaço para a lixeira');
 select is((select deleted_at is not null from public.establishments where id='e1000000-0000-4000-8000-000000000003'),true,'Espaço fica marcado na lixeira');
+select is((select count(*) from public.search_catalog('Cidade Teste RLS') where id='e1000000-0000-4000-8000-000000000003'),0::bigint,'Espaço na lixeira some do catálogo também para o Super Admin');
 select is((select count(*) from public.admin_billing_list('Espaço Essência') where id='e1000000-0000-4000-8000-000000000003'),0::bigint,'Espaço na lixeira sai das assinaturas');
 reset role;
 set local role anon;
