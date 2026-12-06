@@ -112,35 +112,6 @@ export function CatalogPage({
           <span className="search-hint">Seu cuidado começa na busca</span>
         </div>
       </section>
-      <section className="category-grid" aria-label="Categorias de serviços">
-        {categories.map((item) => {
-          return (
-            <button
-              key={item.id}
-              className={`category ${category === item.id ? 'selected' : ''}`}
-              aria-pressed={category === item.id}
-              onClick={() => {
-                setCategory(category === item.id ? '' : item.id);
-                setPage(0);
-              }}
-            >
-              <span className="category-icon" style={{ background: item.color, color: iconTint(item.color) }}>
-                <CategoryIcon name={item.icon} strokeWidth={1.5} size={32} />
-                {category === item.id && (
-                  <span className="category-check">
-                    <Check size={12} />
-                  </span>
-                )}
-              </span>
-              <span>
-                <strong>{item.name}</strong>
-                <small>{item.description}</small>
-              </span>
-              <ArrowRight className="category-arrow" size={17} />
-            </button>
-          );
-        })}
-      </section>
       {!searchMode && (
         <section className="promo" aria-label="Explore os profissionais">
           <div className="promo-content">
@@ -178,6 +149,35 @@ export function CatalogPage({
           </span>
         </section>
       )}
+      <section className="category-grid" aria-label="Categorias de serviços">
+        {categories.map((item) => {
+          return (
+            <button
+              key={item.id}
+              className={`category ${category === item.id ? 'selected' : ''}`}
+              aria-pressed={category === item.id}
+              onClick={() => {
+                setCategory(category === item.id ? '' : item.id);
+                setPage(0);
+              }}
+            >
+              <span className="category-icon" style={{ background: item.color, color: iconTint(item.color) }}>
+                <CategoryIcon name={item.icon} strokeWidth={1.5} size={32} />
+                {category === item.id && (
+                  <span className="category-check">
+                    <Check size={12} />
+                  </span>
+                )}
+              </span>
+              <span>
+                <strong>{item.name}</strong>
+                <small>{item.description}</small>
+              </span>
+              <ArrowRight className="category-arrow" size={17} />
+            </button>
+          );
+        })}
+      </section>
       <section id="estabelecimentos" className="catalog-section" aria-labelledby="catalog-title">
         <div className="section-heading">
           <div>

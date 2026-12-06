@@ -1854,3 +1854,13 @@ button:disabled {
 .service-list .service-category-icon svg {
   color: inherit;
 }
+
+/* Banner logo abaixo da busca, antes das categorias */
+.intro + .promo {
+  margin-top: 32px;
+}
+@media (max-width: 760px) {
+  .intro + .promo {
+    margin-top: 20px;
+  }
+}
