@@ -20,6 +20,8 @@ import { readAddress } from '../../lib/address';
 import { ImageCropper } from '../../components/ImageCropper';
 import { validateImageFile, type CropRect } from '../../lib/image-crop';
 import { publicImageUrl, removeProfessionalPhoto, uploadProfessionalPhoto } from '../../lib/images';
+import { CategoryIcon } from '../../components/CategoryIcon';
+import { iconTint } from '../../lib/category-style';
 
 type Space = Pick<
   Database['public']['Tables']['establishments']['Row'],
@@ -44,12 +46,12 @@ type Space = Pick<
 >;
 type Service = Database['public']['Tables']['services']['Row'];
 type Professional = Database['public']['Tables']['professionals']['Row'];
-type Category = Pick<Database['public']['Tables']['categories']['Row'], 'id' | 'name'>;
+type Category = Pick<Database['public']['Tables']['categories']['Row'], 'id' | 'name' | 'icon' | 'color'>;
 function useCategories() {
   return useRemote('management:categories', async (signal) => {
     const result = await requireSupabase()
       .from('categories')
-      .select('id,name')
+      .select('id,name,icon,color')
       .eq('active', true)
       .order('display_order')
       .limit(100)
@@ -58,17 +60,33 @@ function useCategories() {
     return result.data;
   });
 }
+/** Ícone da categoria no círculo com a cor escolhida pela administração. */
+function CategoryBadge({ category, size = 18 }: { category?: Category; size?: number }) {
+  return (
+    <span
+      className="category-badge"
+      style={category ? { background: category.color, color: iconTint(category.color) } : undefined}
+    >
+      <CategoryIcon name={category?.icon} size={size} />
+    </span>
+  );
+}
 function CategorySelect({ categories, value }: { categories: Category[]; value?: string }) {
+  const [selected, setSelected] = useState(value ?? '');
+  const current = categories.find((item) => item.id === selected) ?? categories[0];
   return (
     <label>
       Categoria
-      <select name="category" defaultValue={value} required>
-        {categories.map((item) => (
-          <option key={item.id} value={item.id}>
-            {item.name}
-          </option>
-        ))}
-      </select>
+      <span className="category-select">
+        <CategoryBadge category={current} size={20} />
+        <select name="category" defaultValue={value} required onChange={(event) => setSelected(event.target.value)}>
+          {categories.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name}
+            </option>
+          ))}
+        </select>
+      </span>
     </label>
   );
 }
@@ -256,9 +274,9 @@ export function ServicesPage({ space, canManage }: { space: Space; canManage: bo
               <tr key={service.id}>
                 <td>
                   <div className="table-identity">
-                    <span>
-                      <Scissors size={18} />
-                    </span>
+                    <CategoryBadge
+                      category={categories.data?.find((category) => category.id === service.category_id)}
+                    />
                     <div>
                       <strong>{service.name}</strong>
                       <small>{categories.data?.find((category) => category.id === service.category_id)?.name}</small>

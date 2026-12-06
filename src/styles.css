@@ -1702,3 +1702,23 @@ button:disabled {
   color: #6f6080;
   font-size: 14px;
 }
+
+/* Ícone da categoria nos serviços do painel */
+.category-select {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.category-select select {
+  flex: 1;
+}
+.category-badge {
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: #f0e9fc;
+  color: #7442bf;
+}
