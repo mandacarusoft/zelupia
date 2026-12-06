@@ -80,9 +80,8 @@ export function Overview({ spaceId = null }: { spaceId?: string | null }) {
   return (
     <>
       <div className="overview-toolbar">
-        <span>
-          <span className="data-dot" /> Dados do banco local · exemplos incluídos quando existentes
-        </span>
+        {/* Mantém o seletor de período alinhado à direita. */}
+        <span />
         <label>
           Período
           <select value={period} onChange={(event) => setPeriod(event.target.value)}>

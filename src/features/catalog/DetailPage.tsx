@@ -98,11 +98,11 @@ export function DetailPage() {
         <ArrowLeft size={17} /> Voltar para os espaços
       </Link>
       {details.loading ? (
-        <p role="status">Carregando espaço do banco local…</p>
+        <p role="status">Carregando espaço…</p>
       ) : details.error ? (
         <div className="empty-state" role="alert">
           <h1>Não foi possível carregar o espaço</h1>
-          <p>Confira se o Supabase local está iniciado.</p>
+          <p>Verifique sua conexão e tente novamente em instantes.</p>
           <button className="primary-button" onClick={() => setAttempt(attempt + 1)}>
             Tentar novamente
           </button>
