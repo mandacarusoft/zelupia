@@ -319,6 +319,9 @@ isOneToOne: false
 "review_space":
 { Args: { "p_id": string,"p_status": string }; Returns: undefined
                            },
+"resolve_space_slug":
+{ Args: { "p_slug": string }; Returns: string | null
+                           },
 "save_category":
 { Args: { "p_active": boolean,"p_color"?: string,"p_icon"?: string,"p_description": string,"p_id": string,"p_name": string,"p_order": number }; Returns: undefined
                            },
@@ -353,6 +356,9 @@ isOneToOne: false
                            },
 "set_my_avatar":
 { Args: { "p_path": string }; Returns: string
+                           },
+"set_space_slug":
+{ Args: { "p_slug": string,"p_space": string }; Returns: string
                            },
 "set_payment_method":
 { Args: { "p_id": string,"p_method": string }; Returns: undefined

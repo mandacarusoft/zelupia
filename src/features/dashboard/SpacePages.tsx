@@ -21,6 +21,8 @@ import { ImageCropper } from '../../components/ImageCropper';
 import { validateImageFile, type CropRect } from '../../lib/image-crop';
 import { publicImageUrl, removeProfessionalPhoto, uploadProfessionalPhoto } from '../../lib/images';
 import { CategoryIcon } from '../../components/CategoryIcon';
+import { ShareButton } from '../../components/ShareButton';
+import { spaceUrl } from '../../lib/space-url';
 import { iconTint } from '../../lib/category-style';
 
 type Space = Pick<
@@ -88,6 +90,79 @@ function CategorySelect({ categories, value }: { categories: Category[]; value?:
         </select>
       </span>
     </label>
+  );
+}
+
+/** Link público do espaço: editar, copiar e compartilhar. */
+function SpaceLink({ space, canManage, saved }: { space: Space; canManage: boolean; saved: () => void }) {
+  const [value, setValue] = useState(space.slug);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const prefix = `${window.location.host}/espacos/`;
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const slug = value.trim().toLowerCase();
+    if (slug === space.slug) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const result = await requireSupabase().rpc('set_space_slug', { p_space: space.id, p_slug: slug });
+      if (result.error) throw result.error;
+      setValue(result.data);
+      setMessage('Link salvo. O link antigo continua funcionando e leva para o novo.');
+      saved();
+    } catch (cause) {
+      setError(friendlyError(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form className="space-link surface" onSubmit={save} noValidate>
+      <strong>Link do seu espaço</strong>
+      <p className="field-caption">
+        Divulgue no Instagram, no WhatsApp e na bio. Seus clientes agendam direto por ele.
+      </p>
+      <div className="space-link-row">
+        <label className="space-link-field">
+          <span>{prefix}</span>
+          <input
+            value={value}
+            onChange={(event) => {
+              setValue(event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''));
+              setMessage('');
+              setError('');
+            }}
+            disabled={!canManage || busy}
+            maxLength={60}
+            aria-label="Final do link do espaço"
+          />
+        </label>
+        {canManage && value.trim() !== space.slug && (
+          <button className="primary-button small" disabled={busy}>
+            {busy ? 'Salvando…' : 'Salvar link'}
+          </button>
+        )}
+        <ShareButton
+          url={spaceUrl(space.slug)}
+          title={space.name}
+          text={`Agende seu horário no ${space.name} pelo Zelupia:`}
+        />
+      </div>
+      {error && (
+        <div className="notice error" role="alert">
+          {error}
+        </div>
+      )}
+      {message && (
+        <div className="notice success" role="status">
+          {message}
+        </div>
+      )}
+    </form>
   );
 }
 
@@ -987,6 +1062,7 @@ export function SettingsPage({ space, canManage, saved }: { space: Space; canMan
           </Link>
         )}
       </div>
+      <SpaceLink space={space} canManage={canManage} saved={saved} />
       <SpaceImages space={space} canManage={canManage} changed={saved} />
       <RemoteState loading={categories.loading} error={categories.error} retry={categories.reload} />
       <form className="app-form" onSubmit={save}>

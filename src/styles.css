@@ -1722,3 +1722,120 @@ button:disabled {
   background: #f0e9fc;
   color: #7442bf;
 }
+
+/* Compartilhar o link do espaço */
+.share-box {
+  position: relative;
+  display: inline-block;
+}
+.share-box > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.share-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  width: min(340px, 88vw);
+  padding: 14px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.share-link {
+  display: flex;
+  gap: 6px;
+}
+.share-link input {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+}
+.share-link button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.share-targets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.share-targets a,
+.share-targets button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: #6f6080;
+  background: none;
+  border: 0;
+  text-decoration: none;
+  cursor: pointer;
+}
+.share-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 18px;
+}
+.share-icon.whatsapp {
+  background: #e1f5ee;
+  color: #13865f;
+}
+.share-icon.facebook {
+  background: #e6f1fb;
+  color: #1659a7;
+}
+.share-icon.more {
+  background: #f1eff5;
+  color: #4d3d5e;
+}
+.detail-share {
+  margin-left: auto;
+  padding-top: 66px;
+  flex-shrink: 0;
+}
+.space-link {
+  padding: 16px 18px;
+  margin-bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.space-link .field-caption {
+  margin: 0;
+}
+.space-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.space-link-field {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 2px !important;
+  flex: 1;
+  min-width: 240px;
+  font-size: 14px;
+  color: #6f6080;
+}
+.space-link-field input {
+  flex: 1;
+  min-width: 120px;
+}
+@media (max-width: 760px) {
+  .detail-share {
+    padding-top: 0;
+    margin-left: 0;
+  }
+}

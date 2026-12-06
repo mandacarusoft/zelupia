@@ -414,6 +414,27 @@ select lives_ok($$select public.save_category('rls-unhas','Unhas','Manicure',2,t
 select is((select icon||'|'||color from public.categories where id='rls-unhas'),'flower-2|#FDE9E4','Ícone e cor salvos');
 select throws_ok($$select public.save_category('rls-unhas','Unhas','Manicure',2,true,'flower-2','rosa')$$,'22023',null,'Cor fora do formato é recusada');
 reset role;
+-- Link amigável do espaço.
+insert into public.establishments(id,slug,name,category_id,city,neighborhood) values
+('e1000000-0000-4000-8000-0000000000a1','espaco-e1000000-0000-4000-8000-0000000000a1','Studio Ângela & Ção','rls-cabelo','Cidade Teste RLS','Centro'),
+('e1000000-0000-4000-8000-0000000000a2','espaco-e1000000-0000-4000-8000-0000000000a2','Studio Ângela & Ção','rls-cabelo','Cidade Teste RLS','Centro');
+select is((select slug from public.establishments where id='e1000000-0000-4000-8000-0000000000a1'),'studio-angela-cao','Espaço novo ganha link a partir do nome');
+select is((select slug from public.establishments where id='e1000000-0000-4000-8000-0000000000a2'),'studio-angela-cao-cidade-teste-rls','Nome repetido ganha a cidade no link');
+set local role authenticated;
+select is(public.set_space_slug('e1000000-0000-4000-8000-0000000000a1','angela-studio'),'angela-studio','Link do espaço pode ser editado');
+select is(public.resolve_space_slug('studio-angela-cao'),'angela-studio','Link antigo leva para o link novo');
+select throws_ok($$select public.set_space_slug('e1000000-0000-4000-8000-0000000000a1','rls-studio-bella')$$,'22023',null,'Link de outro espaço é recusado');
+select throws_ok($$select public.set_space_slug('e1000000-0000-4000-8000-0000000000a2','studio-angela-cao')$$,'22023',null,'Link antigo de outro espaço continua reservado');
+select throws_ok($$select public.set_space_slug('e1000000-0000-4000-8000-0000000000a1','Meu Link!')$$,'22023',null,'Link com espaço ou símbolo é recusado');
+reset role;
+set local role anon;
+select is(public.resolve_space_slug('nao-existe'),null,'Link desconhecido não leva a lugar nenhum');
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000001',true);
+select throws_ok($$select public.set_space_slug('e1000000-0000-4000-8000-0000000000a1','qualquer-link')$$,'42501',null,'Cliente não altera link de espaço');
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000005',true);
+reset role;
 delete from private.platform_admins where user_id='a0000000-0000-4000-8000-000000000005';
 select set_config('request.jwt.claims', json_build_object('amr', json_build_array(json_build_object('method','password','timestamp', extract(epoch from now())::bigint)))::text, true);
 select * from finish();

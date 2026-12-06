@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, MapPin, Sparkles } from 'lucide-react';
 import { requireSupabase } from '../../lib/supabase';
 import type { Database } from '../../types/database';
@@ -8,6 +8,8 @@ import { reportError } from '../../lib/errors';
 import { spaceImageUrl } from '../../lib/images';
 import { SpaceAvatar } from '../../components/SpaceAvatar';
 import { BookingPanel } from '../booking/BookingPanel';
+import { ShareButton } from '../../components/ShareButton';
+import { spaceUrl } from '../../lib/space-url';
 
 type Space = Omit<Database['public']['Tables']['establishments']['Row'], 'deleted_at' | 'deleted_by'>;
 type Service = Pick<
@@ -27,6 +29,7 @@ type Details = {
 };
 export function DetailPage() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const [attempt, setAttempt] = useState(0);
   const [details, setDetails] = useState<Details>({
     space: null,
@@ -52,6 +55,12 @@ export function DetailPage() {
           .maybeSingle();
         if (space.error) throw space.error;
         if (!space.data) {
+          // Link antigo (já compartilhado antes de o espaço ganhar o link amigável ou trocar de link).
+          const current = await client.rpc('resolve_space_slug', { p_slug: id ?? '' });
+          if (current.data && current.data !== id && !controller.signal.aborted) {
+            navigate(`/espacos/${current.data}`, { replace: true });
+            return;
+          }
           if (!controller.signal.aborted)
             setDetails({ space: null, services: [], professionals: [], loading: false, error: false });
           return;
@@ -91,7 +100,7 @@ export function DetailPage() {
     }
     void load();
     return () => controller.abort();
-  }, [id, attempt]);
+  }, [id, attempt, navigate]);
   return (
     <section className="detail-page">
       <Link className="back-link" to="/">
@@ -132,6 +141,13 @@ export function DetailPage() {
                   {details.space.street ? `${details.space.street}, ${details.space.street_number ?? 'S/N'} · ` : ''}
                   {details.space.neighborhood}, {details.space.city} · {details.space.state_code}
                 </p>
+              </div>
+              <div className="detail-share">
+                <ShareButton
+                  url={spaceUrl(details.space.slug)}
+                  title={details.space.name}
+                  text={`Agende seu horário no ${details.space.name} pelo Zelupia:`}
+                />
               </div>
             </div>
           </header>
