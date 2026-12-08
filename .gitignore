@@ -13,3 +13,5 @@ supabase/.branches/
 supabase/backups/
 playwright-report/
 test-results/
+
+Claude outputs/
