@@ -70,6 +70,16 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' | 'forgot' | 'rese
         setSuccess('Se houver uma conta com esse e-mail, você receberá as instruções de recuperação.');
       } else {
         if (password !== form.get('confirm')) throw new Error('As senhas precisam ser iguais.');
+        // Conta com verificação em duas etapas: o Supabase só troca a senha depois do código (sessão aal2).
+        if (auth.mfaPending) {
+          const code = String(form.get('code') ?? '').replace(/\D/g, '');
+          if (code.length !== 6) throw new Error('Digite o código de 6 números do seu aplicativo autenticador.');
+          const factors = await client.auth.mfa.listFactors();
+          const factor = factors.data?.totp.find((item) => item.status === 'verified');
+          if (!factor) throw new Error('Verificação em duas etapas não encontrada.');
+          const verified = await client.auth.mfa.challengeAndVerify({ factorId: factor.id, code });
+          if (verified.error) throw new Error('Código inválido ou expirado. Confira o aplicativo e tente de novo.');
+        }
         const result = await client.auth.updateUser({ password });
         if (result.error) throw result.error;
         // Senha nova: encerra a sessão em todos os aparelhos.
@@ -223,6 +233,26 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' | 'forgot' | 'rese
                         required
                         placeholder="Repita a senha"
                       />
+                    </label>
+                  )}
+                  {mode === 'reset' && auth.mfaPending && (
+                    <label>
+                      Código do autenticador
+                      <input
+                        name="code"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        pattern="[0-9]{6}"
+                        data-pattern-message="Digite os 6 números do aplicativo autenticador."
+                        minLength={6}
+                        maxLength={6}
+                        required
+                        placeholder="000000"
+                      />
+                      <small>
+                        Sua conta usa verificação em duas etapas: para trocar a senha, digite o código que aparece no
+                        seu aplicativo autenticador.
+                      </small>
                     </label>
                   )}
                 </>

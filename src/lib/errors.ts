@@ -31,6 +31,8 @@ export function friendlyError(error: unknown) {
     return 'A nova senha precisa ser diferente da anterior.';
   if (/Password should|weak password|weak_password/i.test(message))
     return 'Use pelo menos 10 caracteres, com letra maiúscula, letra minúscula e número.';
+  if (/AAL2 session is required/i.test(message))
+    return 'Sua conta usa verificação em duas etapas: confirme o código do aplicativo autenticador para trocar a senha.';
   if (/REAUTH_REQUIRED/.test(message)) return 'Por segurança, confirme sua senha para continuar.';
   return message;
 }
