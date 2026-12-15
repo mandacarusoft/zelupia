@@ -380,7 +380,7 @@ delete from private.platform_admins where user_id='a0000000-0000-4000-8000-00000
 select set_config('request.jwt.claims', json_build_object('amr', json_build_array(json_build_object('method','password','timestamp', extract(epoch from now())::bigint)))::text, true);
 -- Lixeira de espaços e estilo das categorias (Super Admin com duas etapas).
 insert into private.platform_admins(user_id) values ('a0000000-0000-4000-8000-000000000005') on conflict do nothing;
-insert into auth.mfa_factors(id,user_id,status,factor_type) values ('c1000000-0000-4000-8000-0000000000f5','a0000000-0000-4000-8000-000000000005','verified','totp') on conflict do nothing;
+insert into auth.mfa_factors(id,user_id,status,factor_type,created_at,updated_at) values ('c1000000-0000-4000-8000-0000000000f5','a0000000-0000-4000-8000-000000000005','verified','totp',now(),now()) on conflict do nothing;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000003',true);
 select throws_ok($$select public.admin_trash_space('e1000000-0000-4000-8000-000000000003')$$,'42501',null,'Dono não usa a lixeira da administração');
